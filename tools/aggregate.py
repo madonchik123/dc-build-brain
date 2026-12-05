@@ -343,6 +343,12 @@ def write_game_files(out, folder, names):
     """Small files the game script fetches: an index, and one file per hero with every difficulty."""
     os.makedirs(os.path.join(folder, "heroes"), exist_ok=True)
     index = {k: out[k] for k in ("generated", "matches", "newest_match", "difficulties", "tiers")}
+    # Pick screen synergy: how each hero did with each teammate, all difficulties together.
+    index["synergy"] = {
+        hero: {m["hero"]: [m["n"], m["wr"]] for m in by_diff["all"].get("teammates", [])}
+        for hero, by_diff in out["heroes"].items()
+        if "all" in by_diff
+    }
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, separators=(",", ":"))
     for hero, by_diff in out["heroes"].items():
