@@ -1,0 +1,195 @@
+# Daily (and on demand, for a big launch backfill): pick Dark Carnival runs, get replay salts from
+# the Steam GC with the bot account(s), download and parse the replays on parallel runners, then
+# rebuild the site and the in-game data.
+#   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line (more accounts, more salts)
+#   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
+#   site      branch "dc-brain-data": index.html, meta.json, names.json, game/ (served by Pages
+#             and read by the game script through jsDelivr)
+name: DC Build Brain
+
+on:
+  schedule:
+    - cron: "20 5 * * *"
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "matches to try (backfill: 20000+)"
+        default: "3000"
+      hours:
+        description: "how far back to sample, in hours (Act 2 began 2026-12-03)"
+        default: "24"
+      minutes:
+        description: "time budget for asking salts, in minutes"
+        default: "240"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dc-brain
+  cancel-in-progress: false
+
+jobs:
+  salts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Seen ids
+        run: |
+          git fetch --depth 1 origin dc-brain-data && git show FETCH_HEAD:seen_ids.txt > seen_ids.txt || touch seen_ids.txt
+
+      - name: Pick matches
+        run: |
+          python -I tools/collect_ids.py --out ids.txt \
+            --count "${{ github.event.inputs.count || '3000' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
+            --skip seen_ids.txt
+
+      - name: Get replay salts
+        working-directory: bot
+        env:
+          STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
+        run: |
+          npm ci --omit=dev
+          node salts.js ../ids.txt ../salts.jsonl --rate 1.5 --minutes "${{ github.event.inputs.minutes || '240' }}"
+
+      - name: Split for the downloaders
+        run: |
+          mkdir shards
+          python -I -c "
+          import json
+          rows = [l for l in open('salts.jsonl') if json.loads(l).get('salt')]
+          for i in range(8):
+              open(f'shards/salts-{i}.jsonl', 'w').writelines(rows[i::8])
+          print(len(rows), 'salts')"
+          cp salts.jsonl shards/all.jsonl
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: salts
+          path: shards/
+          retention-days: 3
+
+  replays:
+    needs: salts
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: parser
+
+      - name: Build the parser
+        working-directory: parser
+        run: cargo build --release --locked
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: salts
+          path: shards
+
+      - name: Download and parse
+        run: |
+          python -I tools/fetch_replays.py --salts shards/salts-${{ matrix.shard }}.jsonl --dir replays \
+            --parser parser/target/release/dc_replay --out rows.jsonl --workers 10
+          touch rows.jsonl
+          gzip -9 -c rows.jsonl > "rows-$(date -u +%Y%m%d-%H%M)-${{ matrix.shard }}.jsonl.gz"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: rows-${{ matrix.shard }}
+          path: rows-*.jsonl.gz
+          retention-days: 3
+
+  publish:
+    needs: [salts, replays]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out the data branch
+        run: |
+          if git ls-remote --exit-code --heads origin dc-brain-data >/dev/null; then
+            git clone --depth 1 --branch dc-brain-data "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+          else
+            mkdir data && cd data && git init -b dc-brain-data && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          fi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: rows-*
+          path: new_rows
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: salts
+          path: shards
+
+      - name: Store the rows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view dc-brain-rows >/dev/null 2>&1 || \
+            gh release create dc-brain-rows --title "DC Build Brain rows" --notes "Parsed Dark Carnival replays." --prerelease
+          ls new_rows/*.jsonl.gz >/dev/null 2>&1 && gh release upload dc-brain-rows new_rows/*.jsonl.gz --clobber
+          cutoff=$(date -u -d '30 days ago' +%Y%m%d)
+          gh release view dc-brain-rows --json assets --jq '.assets[].name' | while read -r name; do
+            day=$(echo "$name" | sed -n 's/^rows-\([0-9]\{8\}\)-.*/\1/p')
+            if [ -n "$day" ] && [ "$day" -lt "$cutoff" ]; then gh release delete-asset dc-brain-rows "$name" -y; fi
+          done
+
+      - name: Aggregate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOW_DAYS: 14
+        run: |
+          mkdir -p window
+          gh release download dc-brain-rows --pattern 'rows-*.jsonl.gz' --dir all_rows --clobber
+          cutoff=$(date -u -d "$WINDOW_DAYS days ago" +%Y%m%d)
+          for f in all_rows/rows-*.jsonl.gz; do
+            day=$(basename "$f" | sed -n 's/^rows-\([0-9]\{8\}\)-.*/\1/p')
+            if [ "$day" -ge "$cutoff" ]; then cp "$f" window/; fi
+          done
+          rm -rf data/game
+          python -I tools/aggregate.py --rows window --ids data/item_ids.json \
+            --out data/meta.json --game-dir data/game --names data/names.json
+          cp site/index.html data/names.json data/
+          touch data/.nojekyll
+          # every id asked today, so the next run picks new matches
+          python -I -c "import json; [print(json.loads(l)['match_id']) for l in open('shards/all.jsonl')]" >> data/seen_ids.txt
+          tail -n 300000 data/seen_ids.txt > seen && mv seen data/seen_ids.txt
+          date -u +%Y-%m-%dT%H:%M:%SZ > data/version.txt
+
+      - name: Publish
+        working-directory: data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "DC Build Brain $(cat version.txt)" || exit 0
+          git push origin dc-brain-data
+          for f in version.txt game/index.json; do
+            curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@dc-brain-data/$f" || true
+          done

@@ -1,0 +1,30 @@
+// The few Dota GC messages the bot needs, trimmed from
+// SteamDatabase/GameTracking-Dota2/Protobufs. Field numbers must match upstream.
+syntax = "proto2";
+
+message CMsgClientHello {
+	optional uint32 version = 1;
+	optional uint32 client_session_need = 3;
+	optional uint32 engine = 7;
+}
+
+message CMsgGCMatchDetailsRequest {
+	optional uint64 match_id = 1;
+}
+
+message CMsgDOTAMatch {
+	optional uint32 duration = 3;
+	optional fixed32 starttime = 4;
+	optional uint64 match_id = 6;
+	optional uint32 cluster = 10;
+	optional fixed32 replay_salt = 13;
+	optional uint32 lobby_type = 16;
+	optional uint32 game_mode = 31;
+	optional uint32 replay_state = 34;
+	optional uint32 match_outcome = 50;
+}
+
+message CMsgGCMatchDetailsResponse {
+	optional uint32 result = 1;
+	optional CMsgDOTAMatch match = 2;
+}
