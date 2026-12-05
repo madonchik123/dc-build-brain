@@ -18,6 +18,34 @@ CHECKPOINTS = (4, 9)  # rounds that end stage 1 and 2 (their bosses)
 SMOOTH = 10  # pseudo-games pulling a win rate toward its bucket's average
 MAIN_SLOTS = range(6)
 
+# The upgrade tree, rows in screen order, nodes left to right. Each node is (type id, total):
+# the node is taken when the player's value for that type is at least the total. The type ids
+# are the replay's own (see parser extract.rs), worked out from which totals show up together.
+# None: not identified yet; such a node counts as taken when a later node of the row is.
+UPGRADE_TREE = {
+    "power": [(64, 3), (64, 6), (80, 2), (32, 1), (64, 9), (39, 1), (80, 5), (39, 2)],
+    "resources": [(55, 3), (58, 3), (60, 5), (47, 1), (60, 15), (58, 9), (55, 9), None],
+    "attack": [(83, 4), (49, 5), (83, 7), (66, 1), (49, 15), (83, 15), None, None],
+    "spells": [(70, 40), (51, 2), (70, 80), (74, 5), (51, 4), None, (51, 6), None],
+    "survival": [(46, 2), (61, 4), (44, 2), (84, 4), (61, 8), (46, 6), (61, 12), (48, 5)],
+    "shop": [(33, 25), (34, 5), (33, 50), (40, 1), (29, 1), (33, 100), (29, 2), None],
+    "discounts": [(35, 1), (38, 1), (35, 2), (52, 15), (38, 3), (35, 5), (38, 5), None],
+    "fortune": [(75, 4), (75, 8), (75, 12), (53, 1), (75, 20), (75, 28), (75, 36), None],
+}
+
+
+def upgrade_depths(upgrades):
+    """{type id: total} -> {row: how many nodes of it the player took}"""
+    values = {int(k): v for k, v in upgrades.items()}
+    depths = {}
+    for row, nodes in UPGRADE_TREE.items():
+        depth = 0
+        for i, node in enumerate(nodes):
+            if node and values.get(node[0], 0) >= node[1]:
+                depth = i + 1
+        depths[row] = depth
+    return depths
+
 
 def read_rows(folder):
     # a match parsed twice (a local batch and the daily run) counts once
@@ -81,6 +109,8 @@ def new_bucket():
         "lto": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
         "lives": Tally(),
         "teammates": collections.defaultdict(Tally),
+        "upgrades": {row: [Tally() for _ in nodes] for row, nodes in UPGRADE_TREE.items()},
+        "upgrades_n": Tally(),
     }
 
 
@@ -159,6 +189,13 @@ def add_player(b, p, win, team, ids):
         if mate != p["hero"]:
             b["teammates"][mate].add(win)
 
+    # older rows were parsed before upgrades were read
+    if p.get("upgrades") is not None:
+        b["upgrades_n"].add(win)
+        for row, depth in upgrade_depths(p["upgrades"]).items():
+            for i in range(depth):
+                b["upgrades"][row][i].add(win)
+
 
 def finish_bucket(b, prior):
     g = b["games"]
@@ -166,6 +203,15 @@ def finish_bucket(b, prior):
         return None
     wins = g.w
     out = {"games": g.n, "wins": wins, "wr": g.out(prior)["wr"], "lives_bought": b["lives"].out(prior).get("bought", 0)}
+
+    # per node of the upgrade tree: how many of this hero's players took it and how they did;
+    # nodes nobody can be seen taking yet stay null
+    seen = b["upgrades_n"].n
+    out["upgrades"] = {"players": seen, "rows": {
+        row: [{"n": t.n, "rate": round(t.n / seen, 3), "wr": t.out(out["wr"])["wr"]} if seen and node else None
+              for t, node in zip(tallies, UPGRADE_TREE[row])]
+        for row, tallies in b["upgrades"].items()
+    }}
 
     out["items"] = sorted(
         ({"item": k, **t.out(out["wr"], g.n)} for k, t in b["items"].items() if t.n >= 2),
@@ -364,6 +410,7 @@ def write_game_files(out, folder, names):
                 "shop": d["shop"],
                 "scrolls": d.get("scrolls", []),
                 "lto": d.get("lto", []),
+                "upgrades": d.get("upgrades"),
             }
         # only the names this file uses
         used = {}
