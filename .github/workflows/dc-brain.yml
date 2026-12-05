@@ -31,6 +31,9 @@ on:
         description: "skip fetching, only rebuild from the stored rows (after a local batch)"
         type: boolean
         default: false
+      salts_asset:
+        description: "parse the salts in this dc-brain-rows file instead of asking the GC (what a local batch left)"
+        default: ""
 
 permissions:
   contents: write
@@ -52,16 +55,19 @@ jobs:
           python-version: "3.12"
 
       - name: Seen ids
+        if: ${{ !inputs.salts_asset }}
         run: |
           git fetch --depth 1 origin dc-brain-data && git show FETCH_HEAD:seen_ids.txt > seen_ids.txt || touch seen_ids.txt
 
       - name: Pick matches
+        if: ${{ !inputs.salts_asset }}
         run: |
           python -I tools/collect_ids.py --out ids.txt \
             --count "${{ github.event.inputs.count || '2500' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
             --skip seen_ids.txt
 
       - name: Get replay salts
+        if: ${{ !inputs.salts_asset }}
         working-directory: bot
         env:
           STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
@@ -70,6 +76,13 @@ jobs:
           npm ci --omit=dev
           node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 250 \
             --minutes "${{ github.event.inputs.minutes || '240' }}"
+
+      - name: Salts a local batch left
+        if: ${{ inputs.salts_asset }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download dc-brain-rows --pattern "${{ inputs.salts_asset }}" --output salts.jsonl
 
       - name: Split for the downloaders
         run: |
