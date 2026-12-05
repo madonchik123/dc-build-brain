@@ -27,9 +27,18 @@ def download(row, folder):
         return path
     req = urllib.request.Request(replay_url(row), headers={"User-Agent": "dc-brain/0.1"})
     tmp = path + ".part"
-    with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
+    # the replay servers sometimes stop sending halfway; a fresh request usually goes through
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=45) as r, open(tmp, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+            break
+        except Exception:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            if attempt == 1:
+                raise
     os.replace(tmp, path)
     return path
 
