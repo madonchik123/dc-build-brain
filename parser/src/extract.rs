@@ -123,6 +123,7 @@ struct PlayerTrack {
     hero_npc: Option<String>,
     skill_order: Vec<String>,
     ability_levels: BTreeMap<String, i64>,
+    points_spent: i64,
     shop: BTreeMap<i64, ShopRound>, // by round
     rounds: BTreeMap<i64, Value>,   // state at the end of each round
     last: Value,
@@ -312,6 +313,15 @@ impl Extract {
 
     fn ability_changes(&mut self, ctx: &Context, hero: &Entity, pid: i64) {
         let track = self.players.get_mut(&pid).unwrap();
+        // Innate abilities, "stop" sub-abilities and shard or scepter grants level up on their own.
+        // Only level-ups that used a skill point go in the order; visible abilities get the points
+        // first when a second holds several level-ups.
+        let total = get_i64(hero, "m_iTotalAbilityPoints").unwrap_or(0);
+        let left = get_i64(hero, "m_iAbilityPoints").unwrap_or(0);
+        let spent_now = (total - left).max(track.points_spent);
+        let mut budget = spent_now - track.points_spent;
+        track.points_spent = spent_now;
+        let mut ups: Vec<(bool, String, i64)> = Vec::new();
         for i in 0..len(hero, "m_vecAbilities") {
             let Some(h) = get_i64(hero, &format!("m_vecAbilities.{:04}", i)) else { continue };
             let Some(a) = deref(ctx, h) else { continue };
@@ -319,13 +329,18 @@ impl Extract {
             let Some(name) = entity_name(ctx, a) else { continue };
             let before = track.ability_levels.get(&name).copied().unwrap_or(0);
             if lvl > before {
-                // one entry per point; a jump of two in one second still counts twice
-                for _ in before..lvl {
-                    track.skill_order.push(name.clone());
-                }
+                ups.push((get_bool(a, "m_bHidden"), name.clone(), lvl - before));
             }
             if lvl != before {
                 track.ability_levels.insert(name, lvl);
+            }
+        }
+        ups.sort_by_key(|u| u.0);
+        for (_, name, gained) in ups {
+            let n = gained.min(budget);
+            budget -= n;
+            for _ in 0..n {
+                track.skill_order.push(name.clone());
             }
         }
     }
