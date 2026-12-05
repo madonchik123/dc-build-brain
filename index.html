@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midway Builds: Dark Carnival build helper</title>
+<style>
+	:root {
+		--bg: #141019; --panel: #1d1724; --panel2: #251d2f; --line: #352a42;
+		--text: #ece6f3; --dim: #a597b6; --faint: #6f6380;
+		--gold: #f2c14e; --good: #5fd38d; --bad: #f2706b; --accent: #c86bfa;
+	}
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+	header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+	header h1 { margin: 0; font-size: 18px; letter-spacing: .3px; }
+	header h1 span { color: var(--accent); }
+	.meta { color: var(--dim); font-size: 12px; }
+	.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+	.tab { border: 1px solid var(--line); background: transparent; color: var(--dim); padding: 5px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+	.tab.on { background: var(--accent); border-color: var(--accent); color: #160d1d; font-weight: 600; }
+	.tab small { opacity: .7; margin-left: 4px; }
+	main { display: grid; grid-template-columns: 270px 1fr; min-height: calc(100vh - 60px); }
+	aside { border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 60px); position: sticky; top: 60px; }
+	aside input { width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; margin-bottom: 10px; }
+	.hero-row { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+	.hero-row:hover { background: var(--panel2); }
+	.hero-row.on { background: var(--panel2); outline: 1px solid var(--accent); }
+	.hero-row img { width: 44px; height: 25px; object-fit: cover; border-radius: 3px; }
+	.hero-row .n { color: var(--faint); font-size: 11px; }
+	.wr { font-variant-numeric: tabular-nums; font-weight: 600; }
+	section.view { padding: 20px 28px 60px; max-width: 1200px; }
+	.hero-head { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+	.hero-head img { width: 128px; height: 72px; object-fit: cover; border-radius: 6px; }
+	.hero-head h2 { margin: 0 0 4px; font-size: 26px; }
+	.stats { display: flex; gap: 22px; color: var(--dim); }
+	.stats b { color: var(--text); font-size: 18px; display: block; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+	.card h3 { margin: 0 0 4px; font-size: 15px; }
+	.card .hint { color: var(--faint); font-size: 12px; margin: 0 0 12px; }
+	.path { display: flex; flex-wrap: wrap; gap: 10px; }
+	.step { width: 74px; text-align: center; font-size: 11px; color: var(--dim); }
+	.step .ic { margin: 0 auto 4px; }
+	.ic { width: 60px; height: 44px; border-radius: 4px; background: var(--panel2) center/cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--dim); text-align: center; overflow: hidden; border: 1px solid var(--line); }
+	.ic.sq { width: 40px; height: 40px; }
+	.ic.small { width: 33px; height: 24px; font-size: 8px; }
+	table { width: 100%; border-collapse: collapse; font-size: 13px; }
+	th { text-align: left; color: var(--faint); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+	td { padding: 5px 6px; border-bottom: 1px solid #261e30; vertical-align: middle; }
+	td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+	.named { display: flex; align-items: center; gap: 8px; }
+	.bar { height: 6px; background: var(--panel2); border-radius: 3px; min-width: 60px; }
+	.bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+	.skills { display: grid; grid-template-columns: 150px repeat(25, 1fr); gap: 2px; font-size: 10px; align-items: center; }
+	.skills .lab { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; }
+	.skills .lab .ic { width: 22px; height: 22px; flex: none; }
+	.skills .cell { height: 22px; border-radius: 3px; background: var(--panel2); display: flex; align-items: center; justify-content: center; color: var(--faint); }
+	.skills .cell.on { background: var(--gold); color: #1b1208; font-weight: 700; }
+	.npc { margin-bottom: 12px; }
+	.npc h4 { margin: 0 0 6px; font-size: 13px; color: var(--gold); }
+	.pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; background: var(--panel2); color: var(--dim); }
+	.best { color: var(--good); }
+	.empty { color: var(--faint); padding: 40px; text-align: center; }
+	@media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { position: static; max-height: 280px; } .grid2 { grid-template-columns: 1fr; } .skills { grid-template-columns: 110px repeat(25, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+	<h1>Midway <span>Builds</span></h1>
+	<div class="meta" id="meta">loading…</div>
+	<div class="tabs" id="tabs"></div>
+</header>
+<main>
+	<aside>
+		<input id="search" placeholder="Find a hero…" autocomplete="off">
+		<div id="heroes"></div>
+	</aside>
+	<section class="view" id="view"><div class="empty">Loading data…</div></section>
+</main>
+<script>
+const CDN = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react';
+const DIFFICULTY = ['Clown', 'Joker', 'Jester', 'Harlequin', 'Puppet King', 'Insanity'];
+// What each event NPC's options do, in words a player recognises from the dialog.
+const OPTION_LABELS = {
+	grow: 'Grow (+HP)', shrink: 'Shrink', gold: 'Take the gold', random_gold: 'Reach for the chest', gain: 'Take the sure gold',
+	buy: 'Buy souvenir', buy_second: 'Buy second souvenir', souvenir_augment: 'Souvenir augment',
+	random_affix: 'Random augment', fill: 'Fill sockets', collect: 'Collect', scrap: 'Scrap an item',
+	trade_gold: 'Trade a life for gold', duplicate: 'Duplicate', universal_amplifier: 'Augment amplifier',
+	item_extra_charge: 'Extra item charge', glass_cannon: 'Glass cannon',
+};
+
+let META, NAMES = {}, state = { diff: 'all', hero: null, q: '' };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pct = (x) => (x == null ? '–' : (x * 100).toFixed(1) + '%');
+const heroShort = (npc) => npc.replace('npc_dota_hero_', '');
+const title = (s) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+// The replay stores difficulty from 1 (Clown); no run in the first samples had a 0.
+const diffName = (d) => (d === 'all' ? 'All' : (DIFFICULTY[Math.min(+d - 1, 5)] || 'Level ' + d) + (+d > 6 ? ' +' + (d - 6) : ''));
+
+function nameOf(key) {
+	if (!key) return '';
+	return NAMES[key] || NAMES[key.replace(/_dc$/, '')] || title(key.replace(/^item_(dark_carnival_relic_|dc_)?/, ''));
+}
+function heroName(npc) { return NAMES[npc] || title(heroShort(npc)); }
+
+// Augment ids look like <hero>_<ability>_<stat>; show "Ability: stat".
+function augmentName(a) {
+	const keys = Object.keys(NAMES);
+	let best = '';
+	for (const k of keys) if (a.startsWith(k + '_') && k.length > best.length && !k.startsWith('item_')) best = k;
+	const stat = (best ? a.slice(best.length + 1) : a)
+		.replace(/AbilityCooldown/g, 'cooldown').replace(/AbilityManaCost/g, 'mana cost').replace(/AbilityDamage/g, 'damage')
+		.replace(/^relic_/, 'souvenir ').replace(/_/g, ' ');
+	return best ? `${NAMES[best]}: ${stat}` : title(stat);
+}
+
+function icon(kind, key, cls = '') {
+	let url = '';
+	if (kind === 'item' && key && key.startsWith('item_') && !key.startsWith('item_dark_carnival')) url = `${CDN}/items/${key.slice(5).replace(/^dc_/, '')}.png`;
+	if (kind === 'ability' && key) url = `${CDN}/abilities/${key.replace(/_dc$/, '')}.png`;
+	const label = esc(nameOf(key)).slice(0, 18);
+	return `<div class="ic ${cls}" title="${esc(nameOf(key))}" ${url ? `style="background-image:url('${url}')"` : ''}>${url ? '' : label}</div>`;
+}
+
+function wrCell(wr, base) {
+	if (wr == null) return '<td class="num">–</td>';
+	const d = wr - base;
+	const color = d > 0.02 ? 'var(--good)' : d < -0.02 ? 'var(--bad)' : 'var(--text)';
+	return `<td class="num wr" style="color:${color}">${pct(wr)}</td>`;
+}
+function bar(x) { return `<div class="bar"><i style="width:${Math.min(100, (x || 0) * 100)}%"></i></div>`; }
+
+function renderTabs() {
+	const diffs = Object.keys(META.difficulties).sort((a, b) => (a === 'all' ? -1 : b === 'all' ? 1 : a - b));
+	document.getElementById('tabs').innerHTML = diffs.map((d) =>
+		`<button class="tab ${d === state.diff ? 'on' : ''}" data-d="${d}">${diffName(d)}<small>${META.difficulties[d].matches}</small></button>`).join('');
+}
+
+function renderHeroes() {
+	const rows = (META.tiers[state.diff] || []).filter((r) => heroName(r.hero).toLowerCase().includes(state.q));
+	document.getElementById('heroes').innerHTML = rows.map((r) => `
+		<div class="hero-row ${r.hero === state.hero ? 'on' : ''}" data-h="${esc(r.hero)}">
+			<img src="${CDN}/heroes/${heroShort(r.hero)}.png" alt="" loading="lazy">
+			<div>${esc(heroName(r.hero))}<div class="n">${r.games} games</div></div>
+			<div class="wr">${pct(r.wr)}</div>
+		</div>`).join('') || '<div class="empty">No heroes</div>';
+}
+
+function renderHero() {
+	const view = document.getElementById('view');
+	const h = META.heroes[state.hero]?.[state.diff];
+	if (!h) { view.innerHTML = `<div class="empty">No ${esc(diffName(state.diff))} games for this hero yet.</div>`; return; }
+	const base = h.wr;
+	const diffInfo = META.difficulties[state.diff];
+
+	const path = h.build_path.map((s) => `<div class="step">${icon('item', s.item)}round ${s.round}<br><span class="pill">${pct(s.share)}</span></div>`).join('');
+
+	// skill grid: one row per ability, one column per point
+	const order = h.skill_order.slice(0, 25);
+	const abilities = [...new Set(order.map((s) => s.ability))];
+	const skills = abilities.map((a) => `<div class="lab">${icon('ability', a, 'sq')}${esc(nameOf(a))}</div>` +
+		order.map((s, i) => `<div class="cell ${s.ability === a ? 'on' : ''}" title="${pct(s.share)} of winners">${s.ability === a ? i + 1 : ''}</div>`).join('') +
+		'<div></div>'.repeat(25 - order.length)).join('');
+
+	const table = (head, rows) => `<table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+
+	const augs = table('<th>Augment</th><th>Usually on</th><th class="num">Played</th><th class="num">Win</th>', h.augments.slice(0, 20).map((a) => `
+		<tr><td>${esc(augmentName(a.augment))} <span class="pill">lvl ${a.level ?? '?'}</span></td>
+		<td><div class="named">${a.hosts.map((x) => icon('item', x, 'small')).join('')}</div></td>
+		<td class="num">${pct(a.rate)}</td>${wrCell(a.wr, base)}</tr>`).join(''));
+
+	const souv = table('<th>Souvenir</th><th class="num">Played</th><th class="num">Win</th>', h.souvenirs.map((s) => `
+		<tr><td>${esc(nameOf('item_dark_carnival_relic_' + s.souvenir))}</td><td class="num">${pct(s.rate)}</td>${wrCell(s.wr, base)}</tr>`).join(''));
+
+	const dialogs = Object.entries(h.dialogs).sort().map(([npc, opts]) => {
+		const top = opts.filter((o) => o.picked).sort((a, b) => b.wr - a.wr)[0];
+		return `<div class="npc"><h4>${esc(title(npc.replace(/([a-z])([A-Z])/g, '$1 $2')))}</h4>${table('<th>Option</th><th class="num">Offered</th><th>Picked when offered</th><th class="num">Win</th>',
+			opts.map((o) => `<tr><td class="${o === top ? 'best' : ''}">${esc(OPTION_LABELS[o.option] || nameOf('item_dark_carnival_relic_' + o.option) || title(o.option))}</td>
+			<td class="num">${o.offered}</td><td><div class="named">${bar(o.pick_rate)} ${pct(o.pick_rate)}</div></td>${wrCell(o.wr, base)}</tr>`).join(''))}</div>`;
+	}).join('') || '<div class="hint">No dialogs recorded yet.</div>';
+
+	const shop = table('<th>Shop card</th><th class="num">Seen</th><th>Taken</th><th class="num">Win</th>', h.shop.slice(0, 25).map((s) => `
+		<tr><td><div class="named">${icon('item', s.item, 'small')}${esc(nameOf(s.item))}</div></td><td class="num">${s.offered}</td>
+		<td><div class="named">${bar(s.take_rate)} ${pct(s.take_rate)}</div></td>${wrCell(s.wr, base)}</tr>`).join(''));
+
+	const checkpoints = Object.entries(h.checkpoints).map(([r, c]) => `<div class="card"><h3>Owned at the end of round ${r}</h3>
+		<p class="hint">${c.players} players got this far. Win rate of those who held each item then.</p>
+		${table('<th>Item</th><th class="num">Held</th><th class="num">Win</th>', c.items.slice(0, 12).map((s) => `
+		<tr><td><div class="named">${icon('item', s.item, 'small')}${esc(nameOf(s.item))}</div></td><td class="num">${pct(s.rate)}</td>${wrCell(s.wr, base)}</tr>`).join(''))}</div>`).join('');
+
+	const mates = h.teammates.slice(0, 10).map((m) => `<tr><td><div class="named"><img src="${CDN}/heroes/${heroShort(m.hero)}.png" style="width:36px;border-radius:3px">${esc(heroName(m.hero))}</div></td><td class="num">${m.n}</td>${wrCell(m.wr, base)}</tr>`).join('');
+
+	view.innerHTML = `
+		<div class="hero-head"><img src="${CDN}/heroes/${heroShort(state.hero)}.png" alt="">
+			<div><h2>${esc(heroName(state.hero))}</h2>
+			<div class="stats"><div><b>${pct(h.wr)}</b>win rate</div><div><b>${h.games}</b>games</div>
+			<div><b>${h.lives_bought}</b>lives bought</div><div><b>${pct(diffInfo.wr)}</b>${esc(diffName(state.diff))} average</div></div></div></div>
+		<div class="card"><h3>Build path</h3><p class="hint">Items most winners end up with, in the round they usually get them. The badge is how many winners own it.</p><div class="path">${path || '<span class="hint">Not enough wins yet.</span>'}</div></div>
+		<div class="card"><h3>Skill order</h3><p class="hint">The most common pick at each point among winners. Hover a cell for how many agree.</p><div class="skills">${skills}</div></div>
+		<div class="grid2"><div class="card"><h3>Augments</h3><p class="hint">Socketed at the end of the run. Green beats this hero's average, red falls short.</p>${augs}</div>
+		<div><div class="card"><h3>Souvenirs</h3><p class="hint">Owned at the end of the run.</p>${souv}</div>
+		<div class="card"><h3>Teammates</h3>${table('<th>Hero</th><th class="num">Games</th><th class="num">Win</th>', mates)}</div></div></div>
+		<div class="card"><h3>Event NPCs</h3><p class="hint">What players pick in each dialog, and how those runs end. The green option has the best win rate.</p>${dialogs}</div>
+		<div class="grid2"><div class="card"><h3>Shop</h3><p class="hint">How often a card is bought when it shows up.</p>${shop}</div><div>${checkpoints}</div></div>`;
+}
+
+function render() {
+	renderTabs();
+	const list = META.tiers[state.diff] || [];
+	if (!state.hero || !META.heroes[state.hero]?.[state.diff]) state.hero = list[0]?.hero || null;
+	renderHeroes();
+	if (state.hero) renderHero();
+	else document.getElementById('view').innerHTML = '<div class="empty">No games for this difficulty yet.</div>';
+	location.hash = `${state.diff}/${state.hero ? heroShort(state.hero) : ''}`;
+}
+
+document.addEventListener('click', (e) => {
+	const tab = e.target.closest('.tab');
+	if (tab) { state.diff = tab.dataset.d; render(); }
+	const row = e.target.closest('.hero-row');
+	if (row) { state.hero = row.dataset.h; render(); window.scrollTo(0, 0); }
+});
+document.getElementById('search').addEventListener('input', (e) => { state.q = e.target.value.toLowerCase(); renderHeroes(); });
+
+Promise.all([fetch('meta.json').then((r) => r.json()), fetch('names.json').then((r) => r.json()).catch(() => ({}))]).then(([meta, names]) => {
+	META = meta; NAMES = names;
+	const [d, h] = decodeURIComponent(location.hash.slice(1)).split('/');
+	if (d && META.difficulties[d]) state.diff = d;
+	if (h) state.hero = 'npc_dota_hero_' + h;
+	const when = new Date(META.generated);
+	document.getElementById('meta').textContent = `${META.matches.toLocaleString()} replays · updated ${when.toLocaleString()}`;
+	render();
+}).catch((err) => { document.getElementById('view').innerHTML = `<div class="empty">Could not load the data (${esc(err.message)}).</div>`; });
+</script>
+</body>
+</html>
