@@ -131,6 +131,9 @@ jobs:
           path: shards
 
       - name: Download and parse
+        # unbuffered, so the "n/total" lines show in the live log
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
           python -I tools/fetch_replays.py --salts shards/salts-${{ matrix.shard }}.jsonl --dir replays \
             --parser parser/target/release/dc_replay --out rows.jsonl --workers 10

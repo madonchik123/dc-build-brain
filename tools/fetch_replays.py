@@ -97,7 +97,7 @@ def main():
             if err:
                 failed += 1
                 print(err, file=sys.stderr)
-            if n % 50 == 0:
+            if n % 10 == 0:
                 print(f"{n}/{len(rows)} ({failed} failed)")
     print(f"done: {len(rows) - failed} parsed, {failed} failed")
 
