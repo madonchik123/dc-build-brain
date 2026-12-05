@@ -1,7 +1,7 @@
-"""Builds data/names.json (display names for items, abilities and souvenirs) from the game's
-English localization, as extracted to research/dark_carnival/raw. Rerun after a patch:
+"""Display names for items, abilities and souvenirs from the game's English localization.
+Rerun after a patch.
 
-    python -I gen_names.py C:/Scripts/research/dark_carnival/raw/resource/localization ../data/names.json
+    python -I gen_names.py <resource/localization dir> ../data/names.json
 """
 import json
 import re

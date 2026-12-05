@@ -1,5 +1,4 @@
-// Minimal Dota 2 game coordinator client: log in with a refresh token, say hello to the GC,
-// then ask for match details (that's where the replay salt comes from).
+// minimal Dota 2 GC client; match details carry the replay salt
 'use strict';
 
 const path = require('path');
@@ -29,7 +28,7 @@ class DotaGC {
 		this.user.on('error', (err) => console.error('[gc] steam error:', err.message));
 	}
 
-	// Resolves once the GC has welcomed us. The hello has to be repeated until it answers.
+	// the hello has to be repeated until the GC answers with a welcome
 	connect(refreshToken) {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error('no GC welcome after 90 s')), 90000);
@@ -57,7 +56,7 @@ class DotaGC {
 		} else if (type === MSG.MatchDetailsResponse) {
 			const msg = DetailsResponse.toObject(DetailsResponse.decode(payload), { longs: String });
 			const id = msg.match && msg.match.match_id;
-			// Unknown or private matches come back without a match id; hand them to the oldest waiter.
+			// unknown or private matches come back without a match id; give them to the oldest waiter
 			const key = id && this.waiting.has(id) ? id : this.waiting.keys().next().value;
 			const resolve = this.waiting.get(key);
 			if (resolve) {
@@ -67,7 +66,7 @@ class DotaGC {
 		}
 	}
 
-	// One request in flight at a time keeps the "no match id in the answer" case unambiguous.
+	// keep one request in flight, or answers without a match id are ambiguous
 	matchDetails(matchId, timeoutMs = 15000) {
 		const key = String(matchId);
 		return new Promise((resolve) => {

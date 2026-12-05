@@ -1,11 +1,9 @@
-"""Download replays for the salts the bot found, and run the parser on each.
+"""Download replays for the salts the bot found and run the parser on each.
 
     python -I fetch_replays.py --salts salts.jsonl --dir replays --parser ../parser/target/release/dc_replay
         --out rows.jsonl [--keep] [--workers 8]
 
-Each replay is fetched from Valve's replay servers as .dem.bz2, handed to `dc_replay extract`,
-and deleted unless --keep is given (they are 30-40 MB each). Parser output lines are appended to
---out. Matches already in --out are skipped, so a run can be resumed.
+Output is appended to --out; matches already there are skipped.
 """
 import argparse
 import concurrent.futures as cf

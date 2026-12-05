@@ -1,7 +1,5 @@
-// Everything a build helper needs from one Dark Carnival replay, as one JSON line:
-// difficulty, how far the run got, and per player the hero, skill order, items, augments
-// (with the item and socket they sit in), souvenirs, lives, and what the shop offered vs
-// what was bought, round by round.
+// one Dark Carnival replay -> one JSON line: difficulty, progress, and per player the build
+// and what the shop offered vs what was bought, round by round
 use serde_json::{json, Map, Value};
 use source2_demo::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,8 +34,7 @@ fn len(e: &Entity, name: &str) -> usize {
     get_i64(e, name).unwrap_or(0).max(0) as usize
 }
 
-/// Shop ids (item, recipe, augment) arrive zigzag-encoded: the parser reads them as unsigned,
-/// so the real id is half the raw value. Checked against 43 purchases matched to new items.
+/// Shop ids (item, recipe, augment) are zigzag-encoded; read as unsigned, the real id is half the raw value.
 fn get_shop_id(e: &Entity, name: &str) -> Option<i64> {
     get_i64(e, name).map(|n| (n >> 1) ^ -(n & 1))
 }
@@ -85,8 +82,7 @@ fn entity_name(ctx: &Context, e: &Entity) -> Option<String> {
     Some(table.get_row(idx as usize).ok()?.key().to_string())
 }
 
-/// The end-of-round snapshots keep only what changes the build story, which keeps a match
-/// around 20 KB instead of 140 KB; the final state keeps everything.
+/// Trimmed end-of-round snapshot; only the final state keeps everything.
 fn round_summary(v: &Value) -> Value {
     let items: Vec<Value> = v["items"]
         .as_array()
@@ -127,7 +123,7 @@ struct PlayerTrack {
     shop: BTreeMap<i64, ShopRound>, // by round
     rounds: BTreeMap<i64, Value>,   // state at the end of each round
     last: Value,
-    // For learning what the shop's ids mean: what the player owned and had bought last second.
+    // what the player owned and had bought last second, for pairing shop ids with items
     owned: BTreeSet<u32>,
     bought_keys: BTreeSet<(usize, i64, i64)>, // (card index, part index or -1 for the card, id)
     dialogs: Vec<Value>,
@@ -141,7 +137,7 @@ pub struct Extract {
     stars: Vec<i64>,
     players: BTreeMap<i64, PlayerTrack>, // by slot, 0-3
     // (shop id, item name) seen together: a part flipped to bought as that item appeared.
-    // The shop's ids are not the usual item ids, so the aggregator learns them from these.
+    // shop ids are not the usual item ids
     id_pairs: BTreeMap<(i64, String), u32>,
     // (npc entity index, slot) -> stock of each option last second; a 1 -> 0 drop is a pick
     npc_stock: BTreeMap<(u32, i64), Vec<i64>>,
@@ -181,8 +177,7 @@ impl Extract {
 
         let pr = Self::find(ctx, "CDOTA_PlayerResource");
         for hero in heroes {
-            // Player ids here go 0, 2, 4, 6, while the per-player arrays have one entry per slot.
-            // The player resource names each slot's hero, so match on that.
+            // player ids go 0, 2, 4, 6 but the per-player arrays are by slot; match on the slot's hero
             let Some(slot) = pr.and_then(|pr| {
                 (0..MAX_PLAYERS).find(|&i| {
                     get_i64(pr, &format!("m_vecPlayerTeamData.{:04}.m_hSelectedHero", i))
@@ -313,9 +308,8 @@ impl Extract {
 
     fn ability_changes(&mut self, ctx: &Context, hero: &Entity, pid: i64) {
         let track = self.players.get_mut(&pid).unwrap();
-        // Innate abilities, "stop" sub-abilities and shard or scepter grants level up on their own.
-        // Only level-ups that used a skill point go in the order; visible abilities get the points
-        // first when a second holds several level-ups.
+        // innate, "stop" sub-abilities and shard/scepter grants level up without a skill point;
+        // only spent points count, visible abilities first
         let total = get_i64(hero, "m_iTotalAbilityPoints").unwrap_or(0);
         let left = get_i64(hero, "m_iAbilityPoints").unwrap_or(0);
         let spent_now = (total - left).max(track.points_spent);
@@ -476,11 +470,10 @@ impl Extract {
                 shop.lto_bought.insert(id);
             }
         }
-        // A re-roll clears the flags; keys that vanish just drop out.
+        // a re-roll clears the flags
         let new: Vec<_> = keys.difference(&track.bought_keys).copied().collect();
         track.bought_keys = keys;
-        // A whole card bought shows up as the card key plus its parts; the card is what the
-        // combined item answers to.
+        // a whole card bought shows up as the card key plus its parts; the card is the combined item
         if new.iter().any(|k| k.1 == -1) {
             return new.into_iter().filter(|k| k.1 == -1).collect();
         }

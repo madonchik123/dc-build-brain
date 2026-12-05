@@ -1,12 +1,6 @@
-// Ask the GC for replay salts, with one or more bot accounts working through the list together.
 //   node salts.js <ids.txt> <out.jsonl> [--rate 1.5] [--max 3000] [--rest 1800]
-// ids.txt holds one match id per line. Each answer is appended to out.jsonl as
-// {match_id, cluster, salt, replay_state, game_mode, outcome, duration, result}, so an interrupted
-// run picks up where it stopped.
-//
-// Tokens: STEAM_REFRESH_TOKENS (one per line), else STEAM_REFRESH_TOKEN, else .refresh_token,
-// else .refresh_tokens (one per line). Each account answers about 150 requests in a burst before
-// the GC goes quiet for it; a quiet account rests for --rest seconds while the others carry on.
+// tokens: STEAM_REFRESH_TOKENS (one per line), else STEAM_REFRESH_TOKEN, else .refresh_token(s).
+// the GC answers an account about 150 times in a burst, then goes quiet for it
 'use strict';
 
 const fs = require('fs');
@@ -69,7 +63,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 			const id = queue.shift();
 			const msg = await gc.matchDetails(id);
 			if (!msg) {
-				// Quiet means this account hit its quota. Put the id back and rest.
+				// no answer means this account hit its quota
 				queue.unshift(id);
 				misses++;
 				const wait = misses === 1 ? 20000 : restMs;

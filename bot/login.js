@@ -1,7 +1,5 @@
-// One-time login for the bot account. Run it yourself in a terminal: it asks for the account
-// name, password and Steam Guard code, then saves a refresh token (valid ~200 days) to
-// .refresh_token next to this file. Nothing else is stored. Put the token in the repo secret
-// STEAM_REFRESH_TOKEN for CI:  gh secret set STEAM_REFRESH_TOKEN < .refresh_token
+// one-time interactive login; saves a refresh token (good for ~200 days) to .refresh_token
+// for CI:  gh secret set STEAM_REFRESH_TOKEN < .refresh_token
 'use strict';
 
 const fs = require('fs');

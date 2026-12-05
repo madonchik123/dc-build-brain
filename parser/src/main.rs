@@ -1,8 +1,5 @@
-// dc_replay: reads Dark Carnival replays (.dem, or Valve's compressed .dem.bz2: zstd or bzip2).
-//
-//   dc_replay extract <replay> <match id>   one JSON line for the build brain (see extract.rs)
-//   dc_replay probe <replay>   every Dark Carnival entity and its fields, once a minute, so the
-//                              field names can be mapped before writing the real extractor
+// dc_replay extract <replay> <match id>   one JSON line per match
+// dc_replay probe <replay>                 dump Dark Carnival entities and fields once a minute
 mod extract;
 
 use source2_demo::prelude::*;
@@ -16,8 +13,7 @@ fn read_replay(path: &str) -> anyhow::Result<Vec<u8>> {
     let raw = std::fs::read(path)?;
     // Valve's replay URLs end in .dem.bz2, but the files have been zstd since late 2026
     if raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
-        // Decode as far as the data allows. A few of Valve's files have a damaged block near
-        // the end; everything before it is still a usable replay.
+        // some files have a damaged block near the end; keep whatever decoded before it
         let mut out = Vec::with_capacity(raw.len() * 4);
         let mut dec = zstd::stream::read::Decoder::new(&raw[..])?;
         let mut buf = vec![0u8; 1 << 20];
@@ -81,7 +77,7 @@ impl Probe {
     #[on_tick_end]
     fn tick(&mut self, ctx: &Context) -> ObserverResult {
         if ctx.tick() % TICKS_PER_MINUTE == 0 {
-            // heroes and player data are big; only dump them every ten minutes
+            // heroes and player data only every ten minutes
             let everything = ctx.tick() % (TICKS_PER_MINUTE * 10) == 0;
             self.dump(ctx, everything);
         }

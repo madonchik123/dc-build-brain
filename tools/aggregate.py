@@ -1,12 +1,6 @@
-"""Turn parsed replays into the build brain: per hero and difficulty, what winners do.
+"""Parsed replays -> per hero and difficulty stats on what winners do.
 
     python -I aggregate.py --rows data/rows --ids data/item_ids.json --out site/meta.json
-
-Reads every *.jsonl / *.jsonl.gz under --rows (one line per match, from `dc_replay extract`).
-
-Win rates are smoothed toward the difficulty's average (a hero with 3 games doesn't get 100%),
-and items are judged at fixed checkpoints (end of stage 1 and 2) among players who all got that
-far, so "winners own more items because they lived longer" doesn't leak into the numbers.
 """
 import argparse
 import re
@@ -103,8 +97,7 @@ def add_player(b, p, win, team, ids):
                 b["checkpoint"][r][item].add(win)
 
     if win:
-        # Parts that later merged into something bigger would clutter the path, so only
-        # items still held at the end count, placed at the round they first showed up.
+        # only items still held at the end, at the round they first showed up
         kept = set(player_items(final))
         seen = {}
         for r, state in sorted(p.get("rounds", {}).items(), key=lambda kv: int(kv[0])):
@@ -118,8 +111,7 @@ def add_player(b, p, win, team, ids):
             b["skills"][i][a] += 1
         b["skill_seqs"][tuple(order[:10])] += 1
 
-    # One count per player even when the same augment sits in several sockets; its level is
-    # the best of them.
+    # one count per player even if the augment sits in several sockets; best level wins
     best_level = {}
     for item in final.get("items", []):
         for s in item.get("sockets", []):
@@ -181,8 +173,7 @@ def finish_bucket(b, prior):
         rows = [{"item": k, **t.out(out["wr"], total)} for k, t in b["checkpoint"][r].items() if t.n >= 2]
         out["checkpoints"][str(r)] = {"players": total, "items": sorted(rows, key=lambda x: -x["n"])[:40]}
 
-    # Build path: the items most winners finish with (at least two of them and a third), at most
-    # eight, in the order they usually get them.
+    # build path: up to 8 items at least a third of winners (and 2+) finish with, in pickup order
     core = [
         {"item": k, "share": round(len(v) / max(wins, 1), 3), "round": statistics.median(v)}
         for k, v in b["first_round"].items()
@@ -343,7 +334,7 @@ def write_game_files(out, folder, names):
     """Small files the game script fetches: an index, and one file per hero with every difficulty."""
     os.makedirs(os.path.join(folder, "heroes"), exist_ok=True)
     index = {k: out[k] for k in ("generated", "matches", "newest_match", "difficulties", "tiers")}
-    # Pick screen synergy: how each hero did with each teammate, all difficulties together.
+    # pick screen synergy, all difficulties together
     index["synergy"] = {
         hero: {m["hero"]: [m["n"], m["wr"]] for m in by_diff["all"].get("teammates", [])}
         for hero, by_diff in out["heroes"].items()

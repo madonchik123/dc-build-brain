@@ -1,7 +1,6 @@
-# Daily (and on demand, for a big launch backfill): pick Dark Carnival runs, get replay salts from
-# the Steam GC with the bot account(s), download and parse the replays on parallel runners, then
-# rebuild the site and the in-game data.
-#   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line (more accounts, more salts)
+# daily: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
+# rebuild the site and the in-game data
+#   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line
 #   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
 #   site      branch "dc-brain-data": index.html, meta.json, names.json, game/ (served by Pages
 #             and read by the game script through jsDelivr)
