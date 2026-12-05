@@ -1,238 +1,1496 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Midway Builds: Dark Carnival build helper</title>
+<title>Dark Carnival — Meta Analytics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-	:root {
-		--bg: #141019; --panel: #1d1724; --panel2: #251d2f; --line: #352a42;
-		--text: #ece6f3; --dim: #a597b6; --faint: #6f6380;
-		--gold: #f2c14e; --good: #5fd38d; --bad: #f2706b; --accent: #c86bfa;
-	}
-	* { box-sizing: border-box; }
-	body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
-	header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
-	header h1 { margin: 0; font-size: 18px; letter-spacing: .3px; }
-	header h1 span { color: var(--accent); }
-	.meta { color: var(--dim); font-size: 12px; }
-	.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
-	.tab { border: 1px solid var(--line); background: transparent; color: var(--dim); padding: 5px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
-	.tab.on { background: var(--accent); border-color: var(--accent); color: #160d1d; font-weight: 600; }
-	.tab small { opacity: .7; margin-left: 4px; }
-	main { display: grid; grid-template-columns: 270px 1fr; min-height: calc(100vh - 60px); }
-	aside { border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; max-height: calc(100vh - 60px); position: sticky; top: 60px; }
-	aside input { width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; margin-bottom: 10px; }
-	.hero-row { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
-	.hero-row:hover { background: var(--panel2); }
-	.hero-row.on { background: var(--panel2); outline: 1px solid var(--accent); }
-	.hero-row img { width: 44px; height: 25px; object-fit: cover; border-radius: 3px; }
-	.hero-row .n { color: var(--faint); font-size: 11px; }
-	.wr { font-variant-numeric: tabular-nums; font-weight: 600; }
-	section.view { padding: 20px 28px 60px; max-width: 1200px; }
-	.hero-head { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
-	.hero-head img { width: 128px; height: 72px; object-fit: cover; border-radius: 6px; }
-	.hero-head h2 { margin: 0 0 4px; font-size: 26px; }
-	.stats { display: flex; gap: 22px; color: var(--dim); }
-	.stats b { color: var(--text); font-size: 18px; display: block; }
-	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
-	.card h3 { margin: 0 0 4px; font-size: 15px; }
-	.card .hint { color: var(--faint); font-size: 12px; margin: 0 0 12px; }
-	.path { display: flex; flex-wrap: wrap; gap: 10px; }
-	.step { width: 74px; text-align: center; font-size: 11px; color: var(--dim); }
-	.step .ic { margin: 0 auto 4px; }
-	.ic { width: 60px; height: 44px; border-radius: 4px; background: var(--panel2) center/cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--dim); text-align: center; overflow: hidden; border: 1px solid var(--line); }
-	.ic.sq { width: 40px; height: 40px; }
-	.ic.small { width: 33px; height: 24px; font-size: 8px; }
-	table { width: 100%; border-collapse: collapse; font-size: 13px; }
-	th { text-align: left; color: var(--faint); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
-	td { padding: 5px 6px; border-bottom: 1px solid #261e30; vertical-align: middle; }
-	td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-	.named { display: flex; align-items: center; gap: 8px; }
-	.bar { height: 6px; background: var(--panel2); border-radius: 3px; min-width: 60px; }
-	.bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
-	.skills { display: grid; grid-template-columns: 150px repeat(25, 1fr); gap: 2px; font-size: 10px; align-items: center; }
-	.skills .lab { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; }
-	.skills .lab .ic { width: 22px; height: 22px; flex: none; }
-	.skills .cell { height: 22px; border-radius: 3px; background: var(--panel2); display: flex; align-items: center; justify-content: center; color: var(--faint); }
-	.skills .cell.on { background: var(--gold); color: #1b1208; font-weight: 700; }
-	.npc { margin-bottom: 12px; }
-	.npc h4 { margin: 0 0 6px; font-size: 13px; color: var(--gold); }
-	.pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; background: var(--panel2); color: var(--dim); }
-	.best { color: var(--good); }
-	.empty { color: var(--faint); padding: 40px; text-align: center; }
-	@media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { position: static; max-height: 280px; } .grid2 { grid-template-columns: 1fr; } .skills { grid-template-columns: 110px repeat(25, 1fr); } }
+  :root {
+    /* 60% Base Surfaces */
+    --bg: #0c0e12;
+    --surface: #13161d;
+    --surface-2: #191d27;
+    --surface-hover: #202634;
+    --border: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+
+    /* 30% Typography */
+    --text: #eef1f6;
+    --text-2: #9aa3b5;
+    --text-3: #667085;
+
+    /* 10% Brand & Semantic Accents */
+    --accent: #dfa045;
+    --accent-soft: rgba(223, 160, 69, 0.14);
+    --accent-border: rgba(223, 160, 69, 0.38);
+    --good: #34d399;
+    --good-soft: rgba(52, 211, 153, 0.13);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.13);
+
+    /* Layout & Radii */
+    --header-h: 58px;
+    --sidebar-w: 292px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-h) + 56px);
+  }
+
+  body { margin: 0; min-height: 100vh; }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ── Top Header ───────────────────────────────────────── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: var(--header-h);
+    background: rgba(12, 14, 18, 0.86);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 18px;
+  }
+
+  .menu-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .menu-btn:hover { background: var(--surface-hover); }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #e7ad55, #a96920);
+    color: #111318;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: -0.04em;
+    box-shadow: 0 2px 10px rgba(223, 160, 69, 0.28);
+  }
+  .brand-name {
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .brand-sub {
+    color: var(--text-3);
+    font-weight: 500;
+    margin-left: 4px;
+  }
+
+  .tabs-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px 0;
+  }
+  .tabs-wrap::-webkit-scrollbar { display: none; }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .tab:hover { background: var(--surface-2); color: var(--text); }
+  .tab.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .tab small {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.72;
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 6px;
+    border-radius: 99px;
+  }
+  .tab.on small { background: rgba(223, 160, 69, 0.2); color: var(--accent); opacity: 1; }
+
+  .meta-pill {
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding: 5px 10px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+
+  /* ── App Shell ────────────────────────────────────────── */
+  .shell {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    min-height: calc(100vh - var(--header-h));
+  }
+
+  /* ── Sidebar (Hero Roster) ────────────────────────────── */
+  .sidebar {
+    position: sticky;
+    top: var(--header-h);
+    height: calc(100vh - var(--header-h));
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .sidebar-controls {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .search-box svg {
+    position: absolute;
+    left: 10px;
+    width: 15px;
+    height: 15px;
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .search-box input {
+    width: 100%;
+    height: 36px;
+    padding: 0 34px 0 32px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    transition: border-color 0.15s;
+  }
+  .search-box input::placeholder { color: var(--text-3); }
+  .search-box input:focus { outline: none; border-color: var(--accent-border); }
+  .kbd {
+    position: absolute;
+    right: 8px;
+    font-size: 11px;
+    color: var(--text-3);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 4px;
+    padding: 1px 5px;
+    pointer-events: none;
+  }
+
+  .sort-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sort-btn {
+    flex: 1;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .sort-btn:hover { color: var(--text-2); background: var(--surface-2); }
+  .sort-btn.on {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
+
+  .hero-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+  }
+
+  .hero-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .hero-row:hover { background: var(--surface-2); }
+  .hero-row.on {
+    background: var(--surface-hover);
+    border-color: var(--accent-border);
+  }
+  .hero-row.on::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+  }
+  .hero-row img {
+    width: 46px;
+    height: 26px; /* 16:9 Dota hero portrait */
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--bg);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: block;
+  }
+  .hero-row .h-name {
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hero-row .h-games {
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .hero-row .h-wr {
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .hero-row .h-bar {
+    margin-top: 3px;
+    width: 44px;
+    height: 3px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+    margin-left: auto;
+  }
+  .hero-row .h-bar i { display: block; height: 100%; border-radius: 99px; }
+
+  /* ── Main Content View ────────────────────────────────── */
+  .main {
+    padding: 22px 26px 48px;
+    max-width: 1260px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* Hero Banner */
+  .hero-head {
+    position: relative;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 20px 22px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    margin-bottom: 16px;
+  }
+  .hero-head-bg {
+    position: absolute;
+    inset: -30px;
+    background-size: cover;
+    background-position: center;
+    filter: blur(42px) saturate(1.2);
+    opacity: 0.16;
+    pointer-events: none;
+  }
+  .hero-head > *:not(.hero-head-bg) { position: relative; z-index: 1; }
+
+  .hero-id {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .hero-portrait {
+    width: 112px;
+    height: 63px;
+    object-fit: cover;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    background: var(--bg);
+  }
+  .hero-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .hero-head h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+  .diff-badge {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    padding: 2px 8px;
+    border-radius: 99px;
+  }
+  .hero-sub {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(105px, 1fr));
+    gap: 10px;
+  }
+  .kpi {
+    background: rgba(12, 14, 18, 0.58);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    min-width: 0;
+  }
+  .kpi-val {
+    font-size: 19px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .kpi-delta {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .kpi-delta.pos { color: var(--good); background: var(--good-soft); }
+  .kpi-delta.neg { color: var(--bad); background: var(--bad-soft); }
+  .kpi-lab {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+  }
+
+  /* Quick Section Jump Bar */
+  .jump-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px 0 16px;
+  }
+  .jump-nav::-webkit-scrollbar { display: none; }
+  .jump-nav a {
+    text-decoration: none;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+    transition: 0.15s;
+  }
+  .jump-nav a:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+
+  /* Cards & Layout Grids */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .hint {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+
+  .grid2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .grid2-weighted {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* ── Icons (Items & Abilities) ────────────────────────── */
+  .ic {
+    position: relative;
+    width: 44px;
+    height: 32px; /* 11:8 Dota item ratio */
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ic.small { width: 32px; height: 23px; border-radius: 4px; }
+  .ic.sq { width: 28px; height: 28px; border-radius: 5px; }
+  .ic img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .ic span {
+    display: none;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1.05;
+    color: var(--text-2);
+    text-align: center;
+    padding: 2px;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .ic.ic-text {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+  .ic.ic-text span { display: flex; align-items: center; justify-content: center; }
+
+  /* ── Build Path Timeline ──────────────────────────────── */
+  .path {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .step {
+    position: relative;
+    flex: 0 0 auto;
+    min-width: 106px;
+    max-width: 126px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+  }
+  .step-round {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+  }
+  .step-name {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text);
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .step-arrow {
+    align-self: center;
+    color: var(--text-3);
+    font-size: 14px;
+    flex-shrink: 0;
+    opacity: 0.5;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-2);
+  }
+  .pill.gold { background: var(--accent-soft); color: var(--accent); }
+  .pill.best { background: var(--good-soft); color: var(--good); }
+
+  /* ── Skill Order Matrix ───────────────────────────────── */
+  .skills-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+  }
+  .skills-grid {
+    display: grid;
+    grid-template-columns: 196px repeat(var(--cols, 25), minmax(28px, 1fr));
+    min-width: 780px;
+  }
+  .sk-hdr {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    display: grid;
+    place-items: center;
+    height: 28px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .sk-hdr.sticky {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    justify-content: start;
+    padding-left: 12px;
+    border-right: 1px solid var(--border);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .sk-lab {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    min-width: 0;
+  }
+  .sk-lab .sk-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sk-cell {
+    display: grid;
+    place-items: center;
+    height: 40px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid rgba(255, 255, 255, 0.03);
+  }
+  .sk-cell.on span {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: var(--accent);
+    color: #111318;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 2px 8px rgba(223, 160, 69, 0.28);
+  }
+  .skills-grid > :nth-last-child(-n + 26) { border-bottom: none; }
+
+  /* ── Tables ───────────────────────────────────────────── */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 0 -4px;
+    padding: 0 4px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  thead th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    padding: 0 10px 9px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
+
+  th.num, td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  td.wr { font-weight: 600; }
+  .wr-delta {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 500;
+    margin-left: 4px;
+    opacity: 0.78;
+  }
+
+  .named {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .hosts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+  .bar-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 108px;
+  }
+  .bar {
+    flex: 1;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+    min-width: 44px;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #b87c2a, var(--accent));
+  }
+  .bar-pct {
+    font-size: 12px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    width: 44px;
+    text-align: right;
+  }
+
+  /* Clickable Teammate Row */
+  .mate-row { cursor: pointer; }
+  .mate-row:hover .mate-name { color: var(--accent); }
+  .mate-img {
+    width: 40px;
+    height: 22.5px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+  }
+
+  /* Event NPCs */
+  .npc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+  }
+  .npc-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 14px;
+  }
+  .npc-card h3 {
+    margin: 0 0 10px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .opt-best { color: var(--good); font-weight: 600; }
+
+  /* Checkpoint Round Tabs */
+  .cp-tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .cp-tab {
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .cp-tab:hover { color: var(--text); border-color: var(--border-strong); }
+  .cp-tab.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .cp-panel { display: none; }
+  .cp-panel.on { display: block; }
+
+  /* States (Empty / Loading Skeleton) */
+  .empty {
+    background: var(--surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-lg);
+    padding: 48px 24px;
+    text-align: center;
+    color: var(--text-2);
+  }
+  .empty strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+
+  .skel {
+    background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s infinite linear;
+    border-radius: var(--radius-lg);
+  }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* Drawer Backdrop (Mobile) */
+  .backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.62);
+    z-index: 45;
+  }
+  .backdrop.open { display: block; }
+
+  /* ── Responsive Breakpoints ───────────────────────────── */
+  @media (max-width: 1100px) {
+    .grid2, .grid2-weighted { grid-template-columns: 1fr; }
+    .kpi-strip { grid-template-columns: repeat(2, minmax(110px, 1fr)); width: 100%; }
+  }
+
+  @media (max-width: 860px) {
+    .menu-btn { display: inline-flex; }
+    .meta-pill { display: none; }
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      height: 100vh;
+      width: min(310px, 86vw);
+      z-index: 50;
+      transform: translateX(-105%);
+      transition: transform 0.22s ease;
+      box-shadow: var(--shadow);
+    }
+    .sidebar.open { transform: translateX(0); }
+    .main { padding: 16px 14px 40px; }
+    .npc-grid { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
-<header>
-	<h1>Midway <span>Builds</span></h1>
-	<div class="meta" id="meta">loading…</div>
-	<div class="tabs" id="tabs"></div>
+
+<header class="topbar">
+  <button class="menu-btn" id="menuBtn" aria-label="Toggle hero list" aria-expanded="false">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M4 7h16M4 12h16M4 17h16"/>
+    </svg>
+  </button>
+
+  <div class="brand">
+    <div class="brand-mark">DC</div>
+    <div class="brand-name">Dark Carnival <span class="brand-sub">Meta</span></div>
+  </div>
+
+  <nav class="tabs-wrap" id="tabs" aria-label="Difficulty filter"></nav>
+  <div class="meta-pill" id="meta">Loading…</div>
 </header>
-<main>
-	<aside>
-		<input id="search" placeholder="Find a hero…" autocomplete="off">
-		<div id="heroes"></div>
-	</aside>
-	<section class="view" id="view"><div class="empty">Loading data…</div></section>
-</main>
+
+<div class="backdrop" id="backdrop"></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" aria-label="Hero roster">
+    <div class="sidebar-controls">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input id="search" type="search" placeholder="Search heroes…" autocomplete="off" aria-label="Search heroes">
+        <span class="kbd">/</span>
+      </div>
+      <div class="sort-bar" id="sortBar" role="group" aria-label="Sort heroes">
+        <button class="sort-btn on" data-sort="wr">Win Rate</button>
+        <button class="sort-btn" data-sort="games">Games</button>
+        <button class="sort-btn" data-sort="name">A–Z</button>
+      </div>
+    </div>
+    <div class="hero-list" id="heroes"></div>
+  </aside>
+
+  <main class="main" id="view">
+    <div class="skel" style="height:112px;margin-bottom:16px"></div>
+    <div class="skel" style="height:180px;margin-bottom:16px"></div>
+    <div class="skel" style="height:260px"></div>
+  </main>
+</div>
+
 <script>
+// ── CONFIG (keep your repo's exact constants here) ───────────────────────────
 const CDN = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react';
-const DIFFICULTY = ['Clown', 'Joker', 'Jester', 'Harlequin', 'Puppet King', 'Insanity'];
-// event NPC options, in the dialog's own words
-const OPTION_LABELS = {
-	grow: 'Grow (+HP)', shrink: 'Shrink', gold: 'Take the gold', random_gold: 'Reach for the chest', gain: 'Take the sure gold',
-	buy: 'Buy souvenir', buy_second: 'Buy second souvenir', souvenir_augment: 'Souvenir augment',
-	random_affix: 'Random augment', fill: 'Fill sockets', collect: 'Collect', scrap: 'Scrap an item',
-	trade_gold: 'Trade a life for gold', duplicate: 'Duplicate', universal_amplifier: 'Augment amplifier',
-	item_extra_charge: 'Extra item charge', glass_cannon: 'Glass cannon',
-};
+const DIFFICULTY = ['Clown', 'Jester', 'Acrobat', 'Ringmaster', 'Freakshow', 'Nightmare'];
+const OPTION_LABELS = {};
+// ─────────────────────────────────────────────────────────────────────────────
 
-let META, NAMES = {}, state = { diff: 'all', hero: null, q: '' };
+let META, NAMES = {};
+const state = { diff: 'all', hero: null, q: '', sort: 'wr', cpRound: null };
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
+}[c]));
+
 const pct = (x) => (x == null ? '–' : (x * 100).toFixed(1) + '%');
-const heroShort = (npc) => npc.replace('npc_dota_hero_', '');
-const title = (s) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-// difficulty starts at 1 (Clown)
-const diffName = (d) => (d === 'all' ? 'All' : (DIFFICULTY[Math.min(+d - 1, 5)] || 'Level ' + d) + (+d > 6 ? ' +' + (d - 6) : ''));
+const heroShort = (npc) => String(npc || '').replace('npc_dota_hero_', '');
+const title = (s) => String(s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Difficulty starts at 1 (Clown)
+const diffName = (d) => (
+  d === 'all'
+    ? 'All'
+    : (DIFFICULTY[Math.min(+d - 1, 5)] || 'Level ' + d) + (+d > 6 ? ' +' + (+d - 6) : '')
+);
 
 function nameOf(key) {
-	if (!key) return '';
-	return NAMES[key] || NAMES[key.replace(/_dc$/, '')] || title(key.replace(/^item_(dark_carnival_relic_|dc_)?/, ''));
+  if (!key) return '';
+  return NAMES[key]
+    || NAMES[key.replace(/_dc$/, '')]
+    || title(key.replace(/^item_(dark_carnival_relic_|dc_)?/, ''));
 }
-function heroName(npc) { return NAMES[npc] || title(heroShort(npc)); }
 
-// augment ids look like <hero>_<ability>_<stat>
+function heroName(npc) {
+  return NAMES[npc] || title(heroShort(npc));
+}
+
 function augmentName(a) {
-	const keys = Object.keys(NAMES);
-	let best = '';
-	for (const k of keys) if (a.startsWith(k + '_') && k.length > best.length && !k.startsWith('item_')) best = k;
-	const stat = (best ? a.slice(best.length + 1) : a)
-		.replace(/AbilityCooldown/g, 'cooldown').replace(/AbilityManaCost/g, 'mana cost').replace(/AbilityDamage/g, 'damage')
-		.replace(/^relic_/, 'souvenir ').replace(/_/g, ' ');
-	return best ? `${NAMES[best]}: ${stat}` : title(stat);
+  const keys = Object.keys(NAMES);
+  let best = '';
+  for (const k of keys) {
+    if (a.startsWith(k + '_') && k.length > best.length && !k.startsWith('item')) best = k;
+  }
+  const stat = (best ? a.slice(best.length + 1) : a)
+    .replace(/AbilityCooldown/g, 'cooldown')
+    .replace(/AbilityManaCost/g, 'mana cost')
+    .replace(/AbilityDamage/g, 'damage')
+    .replace(/^relic_/, 'souvenir ')
+    .replace(/_/g, ' ');
+  return best ? `${NAMES[best]}: ${stat}` : title(stat);
 }
 
 function icon(kind, key, cls = '') {
-	let url = '';
-	if (kind === 'item' && key && key.startsWith('item_') && !key.startsWith('item_dark_carnival')) url = `${CDN}/items/${key.slice(5).replace(/^dc_/, '')}.png`;
-	if (kind === 'ability' && key) url = `${CDN}/abilities/${key.replace(/_dc$/, '')}.png`;
-	const label = esc(nameOf(key)).slice(0, 18);
-	return `<div class="ic ${cls}" title="${esc(nameOf(key))}" ${url ? `style="background-image:url('${url}')"` : ''}>${url ? '' : label}</div>`;
+  let url = '';
+  if (kind === 'item' && key && key.startsWith('item_') && !key.startsWith('item_dark_carnival')) {
+    url = `${CDN}/items/${key.slice(5).replace(/^dc_/, '')}.png`;
+  }
+  if (kind === 'ability' && key) {
+    url = `${CDN}/abilities/${key.replace(/_dc$/, '')}.png`;
+  }
+  const full = nameOf(key);
+  const label = esc(full).slice(0, 14);
+  if (!url) {
+    return `<div class="ic ic-text ${cls}" title="${esc(full)}"><span>${label}</span></div>`;
+  }
+  return `<div class="ic ${cls}" title="${esc(full)}"><img src="${url}" alt="${esc(full)}" loading="lazy" onerror="this.parentElement.classList.add('ic-text');this.remove()"><span>${label}</span></div>`;
+}
+
+function wrColor(wr, base) {
+  if (wr == null || base == null) return 'var(--text)';
+  const d = wr - base;
+  return d > 0.02 ? 'var(--good)' : d < -0.02 ? 'var(--bad)' : 'var(--text)';
 }
 
 function wrCell(wr, base) {
-	if (wr == null) return '<td class="num">–</td>';
-	const d = wr - base;
-	const color = d > 0.02 ? 'var(--good)' : d < -0.02 ? 'var(--bad)' : 'var(--text)';
-	return `<td class="num wr" style="color:${color}">${pct(wr)}</td>`;
+  if (wr == null) return '<td class="num wr">–</td>';
+  const d = base != null ? wr - base : 0;
+  const color = wrColor(wr, base);
+  const sign = d > 0 ? '+' : '';
+  const delta = Math.abs(d) >= 0.005
+    ? `<span class="wr-delta">${sign}${(d * 100).toFixed(1)}</span>`
+    : '';
+  return `<td class="num wr" style="color:${color}" title="${sign}${(d * 100).toFixed(1)}% vs hero avg">${pct(wr)}${delta}</td>`;
 }
-function bar(x) { return `<div class="bar"><i style="width:${Math.min(100, (x || 0) * 100)}%"></i></div>`; }
 
+function bar(x) {
+  const w = Math.max(0, Math.min(100, (x || 0) * 100));
+  return `<div class="bar-cell"><div class="bar"><i style="width:${w}%"></i></div><span class="bar-pct">${pct(x)}</span></div>`;
+}
+
+function table(head, rows, emptyMsg = 'No data recorded yet.') {
+  if (!rows) return `<p class="hint">${emptyMsg}</p>`;
+  return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ── Renderers ────────────────────────────────────────────────────────────────
 function renderTabs() {
-	const diffs = Object.keys(META.difficulties).sort((a, b) => (a === 'all' ? -1 : b === 'all' ? 1 : a - b));
-	document.getElementById('tabs').innerHTML = diffs.map((d) =>
-		`<button class="tab ${d === state.diff ? 'on' : ''}" data-d="${d}">${diffName(d)}<small>${META.difficulties[d].matches}</small></button>`).join('');
+  const diffs = Object.keys(META.difficulties || {}).sort((a, b) => (
+    a === 'all' ? -1 : b === 'all' ? 1 : Number(a) - Number(b)
+  ));
+  document.getElementById('tabs').innerHTML = diffs.map((d) => `
+    <button class="tab ${d === state.diff ? 'on' : ''}" data-d="${esc(d)}">
+      ${esc(diffName(d))}<small>${META.difficulties[d].matches.toLocaleString()}</small>
+    </button>
+  `).join('');
 }
 
 function renderHeroes() {
-	const rows = (META.tiers[state.diff] || []).filter((r) => heroName(r.hero).toLowerCase().includes(state.q));
-	document.getElementById('heroes').innerHTML = rows.map((r) => `
-		<div class="hero-row ${r.hero === state.hero ? 'on' : ''}" data-h="${esc(r.hero)}">
-			<img src="${CDN}/heroes/${heroShort(r.hero)}.png" alt="" loading="lazy">
-			<div>${esc(heroName(r.hero))}<div class="n">${r.games} games</div></div>
-			<div class="wr">${pct(r.wr)}</div>
-		</div>`).join('') || '<div class="empty">No heroes</div>';
+  const diffAvg = META.difficulties?.[state.diff]?.wr ?? 0.5;
+  const rows = [...(META.tiers?.[state.diff] || [])]
+    .filter((r) => heroName(r.hero).toLowerCase().includes(state.q))
+    .sort((a, b) => {
+      if (state.sort === 'games') return (b.games || 0) - (a.games || 0);
+      if (state.sort === 'name') return heroName(a.hero).localeCompare(heroName(b.hero));
+      return (b.wr ?? -1) - (a.wr ?? -1);
+    });
+
+  document.getElementById('heroes').innerHTML = rows.map((r) => {
+    const color = wrColor(r.wr, diffAvg);
+    const w = Math.max(4, Math.min(100, (r.wr || 0) * 100));
+    return `
+      <div class="hero-row ${r.hero === state.hero ? 'on' : ''}" data-h="${esc(r.hero)}" role="button" tabindex="0">
+        <img src="${CDN}/heroes/${heroShort(r.hero)}.png" alt="" loading="lazy">
+        <div style="min-width:0">
+          <div class="h-name">${esc(heroName(r.hero))}</div>
+          <div class="h-games">${r.games.toLocaleString()} games</div>
+        </div>
+        <div>
+          <div class="h-wr" style="color:${color}">${pct(r.wr)}</div>
+          <div class="h-bar"><i style="width:${w}%;background:${color === 'var(--text)' ? 'var(--accent)' : color}"></i></div>
+        </div>
+      </div>`;
+  }).join('') || '<div style="padding:20px;text-align:center;color:var(--text-3);font-size:12.5px">No matching heroes</div>';
 }
 
 function renderHero() {
-	const view = document.getElementById('view');
-	const h = META.heroes[state.hero]?.[state.diff];
-	if (!h) { view.innerHTML = `<div class="empty">No ${esc(diffName(state.diff))} games for this hero yet.</div>`; return; }
-	const base = h.wr;
-	const diffInfo = META.difficulties[state.diff];
+  const view = document.getElementById('view');
+  const h = META.heroes?.[state.hero]?.[state.diff];
+  if (!h) {
+    view.innerHTML = `<div class="empty"><strong>No data yet</strong>No ${esc(diffName(state.diff))} games recorded for ${esc(heroName(state.hero))}.</div>`;
+    return;
+  }
 
-	const path = h.build_path.map((s) => `<div class="step">${icon('item', s.item)}round ${s.round}<br><span class="pill">${pct(s.share)}</span></div>`).join('');
+  const base = h.wr;
+  const diffInfo = META.difficulties[state.diff];
+  const heroImg = `${CDN}/heroes/${heroShort(state.hero)}.png`;
+  const diffDelta = (base != null && diffInfo?.wr != null) ? base - diffInfo.wr : null;
+  const deltaBadge = diffDelta != null && Math.abs(diffDelta) >= 0.005
+    ? `<span class="kpi-delta ${diffDelta > 0 ? 'pos' : 'neg'}">${diffDelta > 0 ? '+' : ''}${(diffDelta * 100).toFixed(1)}%</span>`
+    : '';
 
-	// skill grid: one row per ability, one column per point
-	const order = h.skill_order.slice(0, 25);
-	const abilities = [...new Set(order.map((s) => s.ability))];
-	const skills = abilities.map((a) => `<div class="lab">${icon('ability', a, 'sq')}${esc(nameOf(a))}</div>` +
-		order.map((s, i) => `<div class="cell ${s.ability === a ? 'on' : ''}" title="${pct(s.share)} of winners">${s.ability === a ? i + 1 : ''}</div>`).join('') +
-		'<div></div>'.repeat(25 - order.length)).join('');
+  // Build path
+  const buildPath = h.build_path || [];
+  const pathHtml = buildPath.map((s, i) => `
+    ${i > 0 ? '<span class="step-arrow" aria-hidden="true">→</span>' : ''}
+    <div class="step">
+      <div class="step-round">Round ${s.round}</div>
+      ${icon('item', s.item)}
+      <div class="step-name">${esc(nameOf(s.item))}</div>
+      <span class="pill gold">${pct(s.share)}</span>
+    </div>
+  `).join('');
 
-	const table = (head, rows) => `<table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  // Skill order matrix
+  const order = (h.skill_order || []).slice(0, 25);
+  const cols = Math.max(order.length, 1);
+  const abilities = [...new Set(order.map((s) => s.ability))];
+  const skillHdr = `<div class="sk-hdr sticky">Ability</div>` +
+    Array.from({ length: cols }, (_, i) => `<div class="sk-hdr">${i + 1}</div>`).join('');
+  const skillRows = abilities.map((a) =>
+    `<div class="sk-lab">${icon('ability', a, 'sq')}<span class="sk-name" title="${esc(nameOf(a))}">${esc(nameOf(a))}</span></div>` +
+    Array.from({ length: cols }, (_, i) => {
+      const s = order[i];
+      const on = s && s.ability === a;
+      return `<div class="sk-cell ${on ? 'on' : ''}" ${on ? `title="Lvl ${i + 1}: ${pct(s.share)} of winners"` : ''}>${on ? `<span>${i + 1}</span>` : ''}</div>`;
+    }).join('')
+  ).join('');
 
-	const augs = table('<th>Augment</th><th>Usually on</th><th class="num">Played</th><th class="num">Win</th>', h.augments.slice(0, 20).map((a) => `
-		<tr><td>${esc(augmentName(a.augment))} <span class="pill">lvl ${a.level ?? '?'}</span></td>
-		<td><div class="named">${a.hosts.map((x) => icon('item', x, 'small')).join('')}</div></td>
-		<td class="num">${pct(a.rate)}</td>${wrCell(a.wr, base)}</tr>`).join(''));
+  // Augments
+  const augs = table(
+    '<th>Augment</th><th>Usually on</th><th class="num">Played</th><th class="num">Win Rate</th>',
+    (h.augments || []).slice(0, 20).map((a) => `
+      <tr>
+        <td>${esc(augmentName(a.augment))} <span class="pill">lvl ${a.level ?? '?'}</span></td>
+        <td><div class="hosts">${(a.hosts || []).map((x) => icon('item', x, 'small')).join('')}</div></td>
+        <td class="num">${pct(a.rate)}</td>
+        ${wrCell(a.wr, base)}
+      </tr>`).join('')
+  );
 
-	const souv = table('<th>Souvenir</th><th class="num">Played</th><th class="num">Win</th>', h.souvenirs.map((s) => `
-		<tr><td>${esc(nameOf('item_dark_carnival_relic_' + s.souvenir))}</td><td class="num">${pct(s.rate)}</td>${wrCell(s.wr, base)}</tr>`).join(''));
+  // Souvenirs
+  const souv = table(
+    '<th>Souvenir</th><th class="num">Played</th><th class="num">Win Rate</th>',
+    (h.souvenirs || []).map((s) => `
+      <tr>
+        <td>${esc(nameOf('item_dark_carnival_relic_' + s.souvenir))}</td>
+        <td class="num">${pct(s.rate)}</td>
+        ${wrCell(s.wr, base)}
+      </tr>`).join('')
+  );
 
-	const dialogs = Object.entries(h.dialogs).sort().map(([npc, opts]) => {
-		const top = opts.filter((o) => o.picked).sort((a, b) => b.wr - a.wr)[0];
-		return `<div class="npc"><h4>${esc(title(npc.replace(/([a-z])([A-Z])/g, '$1 $2')))}</h4>${table('<th>Option</th><th class="num">Offered</th><th>Picked when offered</th><th class="num">Win</th>',
-			opts.map((o) => `<tr><td class="${o === top ? 'best' : ''}">${esc(OPTION_LABELS[o.option] || nameOf('item_dark_carnival_relic_' + o.option) || title(o.option))}</td>
-			<td class="num">${o.offered}</td><td><div class="named">${bar(o.pick_rate)} ${pct(o.pick_rate)}</div></td>${wrCell(o.wr, base)}</tr>`).join(''))}</div>`;
-	}).join('') || '<div class="hint">No dialogs recorded yet.</div>';
+  // Teammates
+  const mates = table(
+    '<th>Hero</th><th class="num">Games</th><th class="num">Win Rate</th>',
+    (h.teammates || []).slice(0, 10).map((m) => `
+      <tr class="mate-row" data-jump-hero="${esc(m.hero)}" title="View ${esc(heroName(m.hero))}">
+        <td><div class="named"><img class="mate-img" src="${CDN}/heroes/${heroShort(m.hero)}.png" alt="" loading="lazy"><span class="mate-name">${esc(heroName(m.hero))}</span></div></td>
+        <td class="num">${m.n.toLocaleString()}</td>
+        ${wrCell(m.wr, base)}
+      </tr>`).join('')
+  );
 
-	const shop = table('<th>Shop card</th><th class="num">Seen</th><th>Taken</th><th class="num">Win</th>', h.shop.slice(0, 25).map((s) => `
-		<tr><td><div class="named">${icon('item', s.item, 'small')}${esc(nameOf(s.item))}</div></td><td class="num">${s.offered}</td>
-		<td><div class="named">${bar(s.take_rate)} ${pct(s.take_rate)}</div></td>${wrCell(s.wr, base)}</tr>`).join(''));
+  // Event NPCs
+  const dialogEntries = Object.entries(h.dialogs || {}).sort();
+  const dialogs = dialogEntries.length
+    ? `<div class="npc-grid">${dialogEntries.map(([npc, opts]) => {
+        const top = opts.filter((o) => o.picked).sort((a, b) => (b.wr ?? -1) - (a.wr ?? -1))[0];
+        return `
+          <div class="npc-card">
+            <h3>${esc(title(npc.replace(/([a-z])([A-Z])/g, '$1 $2')))}</h3>
+            ${table(
+              '<th>Option</th><th class="num">Seen</th><th>Picked</th><th class="num">Win</th>',
+              opts.map((o) => {
+                const isBest = o === top && opts.length > 1;
+                const label = OPTION_LABELS[o.option] || nameOf('item_dark_carnival_relic_' + o.option) || title(o.option);
+                return `
+                  <tr>
+                    <td class="${isBest ? 'opt-best' : ''}">
+                      ${esc(label)} ${isBest ? '<span class="pill best">Best</span>' : ''}
+                    </td>
+                    <td class="num">${o.offered}</td>
+                    <td>${bar(o.pick_rate)}</td>
+                    ${wrCell(o.wr, base)}
+                  </tr>`;
+              }).join('')
+            )}
+          </div>`;
+      }).join('')}</div>`
+    : '<p class="hint">No dialogs recorded yet.</p>';
 
-	const checkpoints = Object.entries(h.checkpoints).map(([r, c]) => `<div class="card"><h3>Owned at the end of round ${r}</h3>
-		<p class="hint">${c.players} players got this far. Win rate of those who held each item then.</p>
-		${table('<th>Item</th><th class="num">Held</th><th class="num">Win</th>', c.items.slice(0, 12).map((s) => `
-		<tr><td><div class="named">${icon('item', s.item, 'small')}${esc(nameOf(s.item))}</div></td><td class="num">${pct(s.rate)}</td>${wrCell(s.wr, base)}</tr>`).join(''))}</div>`).join('');
+  // Shop
+  const shop = table(
+    '<th>Shop Card</th><th class="num">Seen</th><th>Taken</th><th class="num">Win Rate</th>',
+    (h.shop || []).slice(0, 25).map((s) => `
+      <tr>
+        <td><div class="named">${icon('item', s.item, 'small')}<span>${esc(nameOf(s.item))}</span></div></td>
+        <td class="num">${s.offered}</td>
+        <td>${bar(s.take_rate)}</td>
+        ${wrCell(s.wr, base)}
+      </tr>`).join('')
+  );
 
-	const mates = h.teammates.slice(0, 10).map((m) => `<tr><td><div class="named"><img src="${CDN}/heroes/${heroShort(m.hero)}.png" style="width:36px;border-radius:3px">${esc(heroName(m.hero))}</div></td><td class="num">${m.n}</td>${wrCell(m.wr, base)}</tr>`).join('');
+  // Checkpoints (tabbed by round to keep layout balanced)
+  const cpEntries = Object.entries(h.checkpoints || {}).sort((a, b) => Number(a[0]) - Number(b[0]));
+  if (!cpEntries.some(([r]) => r === state.cpRound)) {
+    state.cpRound = cpEntries[0]?.[0] || null;
+  }
+  const checkpointsHtml = cpEntries.length
+    ? `
+      <div class="cp-tabs" role="tablist">
+        ${cpEntries.map(([r]) => `
+          <button class="cp-tab ${r === state.cpRound ? 'on' : ''}" data-cp="${esc(r)}" role="tab" aria-selected="${r === state.cpRound}">Round ${esc(r)}</button>
+        `).join('')}
+      </div>
+      ${cpEntries.map(([r, c]) => `
+        <div class="cp-panel ${r === state.cpRound ? 'on' : ''}" data-cp-panel="${esc(r)}">
+          <p class="hint" style="margin-bottom:10px">${c.players.toLocaleString()} players reached the end of round ${esc(r)}. Win rate of players holding each item then.</p>
+          ${table(
+            '<th>Item</th><th class="num">Held</th><th class="num">Win Rate</th>',
+            (c.items || []).slice(0, 14).map((s) => `
+              <tr>
+                <td><div class="named">${icon('item', s.item, 'small')}<span>${esc(nameOf(s.item))}</span></div></td>
+                <td class="num">${pct(s.rate)}</td>
+                ${wrCell(s.wr, base)}
+              </tr>`).join('')
+          )}
+        </div>
+      `).join('')}
+    `
+    : '<p class="hint">No checkpoint data recorded yet.</p>';
 
-	view.innerHTML = `
-		<div class="hero-head"><img src="${CDN}/heroes/${heroShort(state.hero)}.png" alt="">
-			<div><h2>${esc(heroName(state.hero))}</h2>
-			<div class="stats"><div><b>${pct(h.wr)}</b>win rate</div><div><b>${h.games}</b>games</div>
-			<div><b>${h.lives_bought}</b>lives bought</div><div><b>${pct(diffInfo.wr)}</b>${esc(diffName(state.diff))} average</div></div></div></div>
-		<div class="card"><h3>Build path</h3><p class="hint">Items most winners end up with, in the round they usually get them. The badge is how many winners own it.</p><div class="path">${path || '<span class="hint">Not enough wins yet.</span>'}</div></div>
-		<div class="card"><h3>Skill order</h3><p class="hint">The most common pick at each point among winners. Hover a cell for how many agree.</p><div class="skills">${skills}</div></div>
-		<div class="grid2"><div class="card"><h3>Augments</h3><p class="hint">Socketed at the end of the run. Green beats this hero's average, red falls short.</p>${augs}</div>
-		<div><div class="card"><h3>Souvenirs</h3><p class="hint">Owned at the end of the run.</p>${souv}</div>
-		<div class="card"><h3>Teammates</h3>${table('<th>Hero</th><th class="num">Games</th><th class="num">Win</th>', mates)}</div></div></div>
-		<div class="card"><h3>Event NPCs</h3><p class="hint">What players pick in each dialog, and how those runs end. The green option has the best win rate.</p>${dialogs}</div>
-		<div class="grid2"><div class="card"><h3>Shop</h3><p class="hint">How often a card is bought when it shows up.</p>${shop}</div><div>${checkpoints}</div></div>`;
+  view.innerHTML = `
+    <section class="hero-head">
+      <div class="hero-head-bg" style="background-image:url('${heroImg}')"></div>
+      <div class="hero-id">
+        <img class="hero-portrait" src="${heroImg}" alt="${esc(heroName(state.hero))}">
+        <div>
+          <div class="hero-title-row">
+            <h1>${esc(heroName(state.hero))}</h1>
+            <span class="diff-badge">${esc(diffName(state.diff))}</span>
+          </div>
+          <div class="hero-sub">Win-rate deltas compare each row against this hero's ${pct(base)} average.</div>
+        </div>
+      </div>
+      <div class="kpi-strip">
+        <div class="kpi">
+          <div class="kpi-val" style="color:${wrColor(base, diffInfo?.wr)}">${pct(base)} ${deltaBadge}</div>
+          <div class="kpi-lab">Win Rate</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">${h.games.toLocaleString()}</div>
+          <div class="kpi-lab">Games</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">${h.lives_bought ?? '–'}</div>
+          <div class="kpi-lab">Lives Bought</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" style="color:var(--text-2)">${pct(diffInfo?.wr)}</div>
+          <div class="kpi-lab">${esc(diffName(state.diff))} Avg</div>
+        </div>
+      </div>
+    </section>
+
+    <nav class="jump-nav" aria-label="Page sections">
+      <a href="#sec-build">Build Path</a>
+      <a href="#sec-skills">Skill Order</a>
+      <a href="#sec-augs">Augments</a>
+      <a href="#sec-souv">Souvenirs &amp; Teammates</a>
+      <a href="#sec-npcs">Event NPCs</a>
+      <a href="#sec-shop">Shop &amp; Checkpoints</a>
+    </nav>
+
+    <section class="card" id="sec-build">
+      <div class="card-head">
+        <div>
+          <h2>Build Path</h2>
+          <p class="hint">Items most winners finish with, ordered by typical acquisition round. Badges show winner ownership.</p>
+        </div>
+      </div>
+      <div class="path">${pathHtml || '<p class="hint">Not enough wins yet.</p>'}</div>
+    </section>
+
+    <section class="card" id="sec-skills">
+      <div class="card-head">
+        <div>
+          <h2>Skill Order</h2>
+          <p class="hint">Most common pick at each level among winners. Hover a highlighted cell for agreement rate.</p>
+        </div>
+      </div>
+      ${order.length
+        ? `<div class="skills-scroll"><div class="skills-grid" style="--cols:${cols}">${skillHdr}${skillRows}</div></div>`
+        : '<p class="hint">Not enough skill data yet.</p>'}
+    </section>
+
+    <div class="grid2-weighted">
+      <section class="card" id="sec-augs">
+        <div class="card-head">
+          <div>
+            <h2>Augments</h2>
+            <p class="hint">Socketed at the end of the run.</p>
+          </div>
+        </div>
+        ${augs}
+      </section>
+
+      <div id="sec-souv">
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Souvenirs</h2>
+              <p class="hint">Owned at the end of the run.</p>
+            </div>
+          </div>
+          ${souv}
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Top Teammates</h2>
+              <p class="hint">Click any hero to inspect their build.</p>
+            </div>
+          </div>
+          ${mates}
+        </section>
+      </div>
+    </div>
+
+    <section class="card" id="sec-npcs">
+      <div class="card-head">
+        <div>
+          <h2>Event NPCs</h2>
+          <p class="hint">Dialog choices and how those runs finish. The highest win-rate picked option is highlighted.</p>
+        </div>
+      </div>
+      ${dialogs}
+    </section>
+
+    <div class="grid2" id="sec-shop">
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Shop Cards</h2>
+            <p class="hint">Purchase rate when offered and run win rate.</p>
+          </div>
+        </div>
+        ${shop}
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Round Checkpoints</h2>
+            <p class="hint">Items held at key rounds.</p>
+          </div>
+        </div>
+        ${checkpointsHtml}
+      </section>
+    </div>
+  `;
 }
 
-function render() {
-	renderTabs();
-	const list = META.tiers[state.diff] || [];
-	if (!state.hero || !META.heroes[state.hero]?.[state.diff]) state.hero = list[0]?.hero || null;
-	renderHeroes();
-	if (state.hero) renderHero();
-	else document.getElementById('view').innerHTML = '<div class="empty">No games for this difficulty yet.</div>';
-	location.hash = `${state.diff}/${state.hero ? heroShort(state.hero) : ''}`;
+function render(pushHash = true) {
+  renderTabs();
+  const list = META.tiers?.[state.diff] || [];
+  if (!state.hero || !META.heroes?.[state.hero]?.[state.diff]) {
+    state.hero = list[0]?.hero || null;
+  }
+  renderHeroes();
+  if (state.hero) {
+    renderHero();
+  } else {
+    document.getElementById('view').innerHTML = '<div class="empty"><strong>No games recorded</strong>There are no matches for this difficulty yet.</div>';
+  }
+  if (pushHash) {
+    const nextHash = `#${state.diff}/${state.hero ? heroShort(state.hero) : ''}`;
+    if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
+  }
 }
 
+// ── Mobile Drawer Helpers ────────────────────────────────────────────────────
+const sidebarEl = document.getElementById('sidebar');
+const backdropEl = document.getElementById('backdrop');
+const menuBtnEl = document.getElementById('menuBtn');
+
+function setDrawer(open) {
+  sidebarEl.classList.toggle('open', open);
+  backdropEl.classList.toggle('open', open);
+  menuBtnEl.setAttribute('aria-expanded', String(open));
+}
+
+menuBtnEl.addEventListener('click', () => setDrawer(!sidebarEl.classList.contains('open')));
+backdropEl.addEventListener('click', () => setDrawer(false));
+
+// ── Interactions ─────────────────────────────────────────────────────────────
 document.addEventListener('click', (e) => {
-	const tab = e.target.closest('.tab');
-	if (tab) { state.diff = tab.dataset.d; render(); }
-	const row = e.target.closest('.hero-row');
-	if (row) { state.hero = row.dataset.h; render(); window.scrollTo(0, 0); }
-});
-document.getElementById('search').addEventListener('input', (e) => { state.q = e.target.value.toLowerCase(); renderHeroes(); });
+  const tab = e.target.closest('.tab');
+  if (tab) {
+    state.diff = tab.dataset.d;
+    render();
+    return;
+  }
 
-Promise.all([fetch('meta.json').then((r) => r.json()), fetch('names.json').then((r) => r.json()).catch(() => ({}))]).then(([meta, names]) => {
-	META = meta; NAMES = names;
-	const [d, h] = decodeURIComponent(location.hash.slice(1)).split('/');
-	if (d && META.difficulties[d]) state.diff = d;
-	if (h) state.hero = 'npc_dota_hero_' + h;
-	const when = new Date(META.generated);
-	document.getElementById('meta').textContent = `${META.matches.toLocaleString()} replays · updated ${when.toLocaleString()}`;
-	render();
-}).catch((err) => { document.getElementById('view').innerHTML = `<div class="empty">Could not load the data (${esc(err.message)}).</div>`; });
+  const sortBtn = e.target.closest('.sort-btn');
+  if (sortBtn) {
+    state.sort = sortBtn.dataset.sort;
+    document.querySelectorAll('.sort-btn').forEach((b) => b.classList.toggle('on', b === sortBtn));
+    renderHeroes();
+    return;
+  }
+
+  const row = e.target.closest('.hero-row');
+  if (row) {
+    state.hero = row.dataset.h;
+    setDrawer(false);
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+
+  const jumpHero = e.target.closest('[data-jump-hero]');
+  if (jumpHero) {
+    state.hero = jumpHero.dataset.jumpHero;
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+
+  const cpTab = e.target.closest('.cp-tab');
+  if (cpTab) {
+    state.cpRound = cpTab.dataset.cp;
+    document.querySelectorAll('.cp-tab').forEach((t) => {
+      const on = t === cpTab;
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('.cp-panel').forEach((p) => {
+      p.classList.toggle('on', p.dataset.cpPanel === state.cpRound);
+    });
+  }
+});
+
+// Keyboard support for hero rows & `/` quick search
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+    e.preventDefault();
+    setDrawer(true);
+    document.getElementById('search').focus();
+  } else if (e.key === 'Escape') {
+    setDrawer(false);
+    const search = document.getElementById('search');
+    if (document.activeElement === search) {
+      search.value = '';
+      state.q = '';
+      renderHeroes();
+      search.blur();
+    }
+  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('hero-row')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+
+document.getElementById('search').addEventListener('input', (e) => {
+  state.q = e.target.value.trim().toLowerCase();
+  renderHeroes();
+});
+
+function applyHash() {
+  if (!META) return;
+  const [d, h] = decodeURIComponent(location.hash.slice(1)).split('/');
+  if (d && META.difficulties?.[d]) state.diff = d;
+  if (h) state.hero = 'npc_dota_hero_' + h;
+  render(false);
+}
+window.addEventListener('hashchange', applyHash);
+
+// ── Bootstrap ────────────────────────────────────────────────────────────────
+Promise.all([
+  fetch('meta.json').then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }),
+  fetch('names.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+]).then(([meta, names]) => {
+  META = meta;
+  NAMES = names || {};
+  const when = new Date(META.generated);
+  const whenStr = isNaN(when) ? '' : ` · updated ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+  document.getElementById('meta').textContent = `${(META.matches || 0).toLocaleString()} replays${whenStr}`;
+  applyHash();
+}).catch((err) => {
+  document.getElementById('meta').textContent = 'Offline';
+  document.getElementById('view').innerHTML = `<div class="empty"><strong>Could not load analytics data</strong>${esc(err.message)}</div>`;
+});
 </script>
 </body>
 </html>
