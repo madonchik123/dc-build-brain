@@ -171,12 +171,14 @@ def finish_bucket(b, prior):
         rows = [{"item": k, **t.out(out["wr"], total)} for k, t in b["checkpoint"][r].items() if t.n >= 2]
         out["checkpoints"][str(r)] = {"players": total, "items": sorted(rows, key=lambda x: -x["n"])[:40]}
 
-    # Build path: what most winners end up owning, in the order they usually get it.
+    # Build path: the items most winners finish with (at least two of them and a third), at most
+    # eight, in the order they usually get them.
     core = [
         {"item": k, "share": round(len(v) / max(wins, 1), 3), "round": statistics.median(v)}
         for k, v in b["first_round"].items()
-        if wins and len(v) / wins >= 0.2
+        if wins and len(v) >= 2 and len(v) / wins >= 0.3
     ]
+    core = sorted(core, key=lambda x: -x["share"])[:8]
     out["build_path"] = sorted(core, key=lambda x: (x["round"], -x["share"]))
 
     consensus = []
