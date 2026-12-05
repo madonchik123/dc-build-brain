@@ -76,6 +76,8 @@ def new_bucket():
         "souvenirs": collections.defaultdict(Tally),
         "dialogs": collections.defaultdict(lambda: collections.defaultdict(lambda: {"offered": 0, "picked": Tally()})),
         "shop": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
+        "scrolls": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
+        "lto": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
         "lives": Tally(),
         "teammates": collections.defaultdict(Tally),
     }
@@ -145,6 +147,14 @@ def add_player(b, p, win, team, ids):
             b["shop"][ids.get(str(x), f"#{x}")]["offered"] += 1
         for x in r.get("bought", []):
             b["shop"][ids.get(str(x), f"#{x}")]["bought"].add(win)
+        for x, _level in r.get("scrolls_offered", []):
+            b["scrolls"][short(ids.get(str(x), f"#{x}"), AUGMENT_PREFIX)]["offered"] += 1
+        for x, _level in r.get("scrolls_bought", []):
+            b["scrolls"][short(ids.get(str(x), f"#{x}"), AUGMENT_PREFIX)]["bought"].add(win)
+        for x in r.get("lto_offered", []):
+            b["lto"][ids.get(str(x), f"#{x}")]["offered"] += 1
+        for x in r.get("lto_bought", []):
+            b["lto"][ids.get(str(x), f"#{x}")]["bought"].add(win)
 
     for mate in team:
         if mate != p["hero"]:
@@ -215,20 +225,23 @@ def finish_bucket(b, prior):
             key=lambda x: -x["offered"],
         )
 
-    out["shop"] = sorted(
-        (
+    def offers(table, key, limit):
+        rows = (
             {
-                "item": k,
+                key: k,
                 "offered": v["offered"],
                 "bought": v["bought"].n,
                 "take_rate": round(v["bought"].n / v["offered"], 3) if v["offered"] else None,
                 "wr": v["bought"].out(out["wr"])["wr"] if v["bought"].n else None,
             }
-            for k, v in b["shop"].items()
+            for k, v in table.items()
             if v["offered"] >= 2
-        ),
-        key=lambda x: -(x["take_rate"] or 0),
-    )[:60]
+        )
+        return sorted(rows, key=lambda x: -(x["take_rate"] or 0))[:limit]
+
+    out["shop"] = offers(b["shop"], "item", 60)
+    out["scrolls"] = offers(b["scrolls"], "augment", 60)
+    out["lto"] = offers(b["lto"], "item", 40)
 
     out["teammates"] = sorted(
         ({"hero": k, **t.out(out["wr"])} for k, t in b["teammates"].items() if t.n >= 2), key=lambda x: -x["wr"]
@@ -345,6 +358,8 @@ def write_game_files(out, folder, names):
                 "souvenirs": d["souvenirs"],
                 "dialogs": d["dialogs"],
                 "shop": d["shop"],
+                "scrolls": d.get("scrolls", []),
+                "lto": d.get("lto", []),
             }
         # only the names this file uses
         used = {}
