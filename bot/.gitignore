@@ -1,2 +1,6 @@
 .refresh_token
 node_modules/
+.refresh_tokens
+.tokens.json
+accounts*.txt
+.proxies

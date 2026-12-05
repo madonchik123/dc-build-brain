@@ -1,3 +1,5 @@
 site/meta.json
 site/names.json
 site/game/
+local_batch/
+__pycache__/

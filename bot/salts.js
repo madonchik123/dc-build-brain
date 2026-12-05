@@ -1,6 +1,11 @@
-//   node salts.js <ids.txt> <out.jsonl> [--rate 1.5] [--max 3000] [--rest 1800]
-// tokens: STEAM_REFRESH_TOKENS (one per line), else STEAM_REFRESH_TOKEN, else .refresh_token(s).
-// the GC answers an account about 150 times in a burst, then goes quiet for it
+//   node salts.js <ids.txt> <out.jsonl> [--rate 1] [--per-account 50] [--per-proxy 250] [--minutes 240]
+// tokens: STEAM_REFRESH_TOKENS (one per line), else .refresh_token and .refresh_tokens.
+// proxies: STEAM_PROXIES, else .proxies; one "host:port:user:pass" per line. Account i always
+// goes through proxy i % count, so Steam sees each account on one address. Without proxies
+// everything goes out directly.
+// Each proxy runs its accounts one after another, at --rate requests a second. An account
+// stops at --per-account answers or when the GC goes quiet for it (about 150 in a burst);
+// a proxy stops at --per-proxy.
 'use strict';
 
 const fs = require('fs');
@@ -12,14 +17,22 @@ function arg(name, fallback) {
 	return i > 0 ? Number(process.argv[i + 1]) : fallback;
 }
 
-function tokens() {
-	const env = process.env.STEAM_REFRESH_TOKENS || process.env.STEAM_REFRESH_TOKEN;
+function lines(envName, files) {
+	const env = process.env[envName];
 	if (env) return env.split(/\s+/).filter(Boolean);
-	for (const file of ['.refresh_token', '.refresh_tokens']) {
+	const all = new Set();
+	for (const file of files) {
 		const p = path.join(__dirname, file);
-		if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8').split(/\s+/).filter(Boolean);
+		if (fs.existsSync(p)) for (const t of fs.readFileSync(p, 'utf8').split(/\s+/)) if (t) all.add(t);
 	}
-	throw new Error('no refresh token; run login.js first');
+	return [...all];
+}
+
+// "host:port:user:pass" -> "http://user:pass@host:port"
+function proxyUrl(line) {
+	if (line.includes('://')) return line;
+	const [host, port, user, pass] = line.split(':');
+	return user ? `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}` : `http://${host}:${port}`;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,10 +40,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
 	const [idsFile, outFile] = process.argv.slice(2);
 	if (!idsFile || !outFile) throw new Error('usage: node salts.js <ids.txt> <out.jsonl>');
-	const perSecond = arg('--rate', 1.5);
-	const max = arg('--max', Infinity);
-	const restMs = arg('--rest', 1800) * 1000;
-	const deadline = Date.now() + arg('--minutes', 300) * 60000;
+	const perSecond = arg('--rate', 1);
+	const perAccount = arg('--per-account', 50);
+	const perProxy = arg('--per-proxy', 250);
+	const deadline = Date.now() + arg('--minutes', 240) * 60000;
+
+	const tokens = lines('STEAM_REFRESH_TOKENS', ['.refresh_tokens', '.refresh_token']);
+	if (tokens.length === 0) throw new Error('no refresh token; run login.js or login_many.js first');
+	const proxies = lines('STEAM_PROXIES', ['.proxies']).map(proxyUrl);
 
 	const done = new Set();
 	if (fs.existsSync(outFile)) {
@@ -41,37 +58,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const queue = fs
 		.readFileSync(idsFile, 'utf8')
 		.split(/\s+/)
-		.filter((id) => /^\d+$/.test(id) && !done.has(id))
-		.slice(0, max);
+		.filter((id) => /^\d+$/.test(id) && !done.has(id));
 	const total = queue.length;
-	console.log(`[salts] ${total} to ask, ${done.size} already done`);
+	console.log(`[salts] ${total} to ask, ${done.size} already done, ${tokens.length} accounts, ${proxies.length} proxies`);
 
 	const out = fs.createWriteStream(outFile, { flags: 'a' });
 	let answered = 0;
 
-	async function worker(token, n) {
-		const gc = new DotaGC();
+	// one account until its share is used or the GC stops answering it
+	async function account(token, n, proxy, budget) {
+		const gc = new DotaGC(proxy);
 		try {
 			await gc.connect(token);
 		} catch (err) {
 			console.log(`[salts] account ${n}: ${err.message}`);
-			return;
+			return 0;
 		}
-		console.log(`[salts] account ${n} ready`);
-		let misses = 0;
-		while (queue.length && Date.now() < deadline) {
+		let got = 0;
+		let quiet = 0;
+		while (queue.length && got < budget && Date.now() < deadline) {
 			const id = queue.shift();
 			const msg = await gc.matchDetails(id);
 			if (!msg) {
-				// no answer means this account hit its quota
-				queue.unshift(id);
-				misses++;
-				const wait = misses === 1 ? 20000 : restMs;
-				console.log(`[salts] account ${n} throttled, resting ${Math.round(wait / 1000)} s`);
-				await sleep(wait);
+				queue.push(id);
+				// one slow answer happens; a second in a row is the quota
+				if (++quiet >= 2) {
+					console.log(`[salts] account ${n} out of quota after ${got}`);
+					break;
+				}
+				await sleep(20000);
 				continue;
 			}
-			misses = 0;
+			quiet = 0;
+			got++;
+			answered++;
 			const m = msg.match || {};
 			out.write(
 				JSON.stringify({
@@ -85,16 +105,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 					duration: m.duration,
 				}) + '\n',
 			);
-			answered++;
 			if (answered % 100 === 0) console.log(`[salts] ${answered}/${total}`);
 			await sleep(1000 / perSecond);
 		}
 		gc.close();
+		return got;
 	}
 
-	const list = tokens();
-	console.log(`[salts] ${list.length} account(s)`);
-	await Promise.all(list.map((t, i) => worker(t, i + 1)));
+	// each lane is one address: its accounts in turn, never more than perProxy answers
+	const lanes = Math.max(proxies.length, 1);
+	async function lane(k) {
+		let used = 0;
+		for (let i = k; i < tokens.length; i += lanes) {
+			if (!queue.length || used >= perProxy || Date.now() >= deadline) break;
+			used += await account(tokens[i], i + 1, proxies[k], Math.min(perAccount, perProxy - used));
+		}
+		console.log(`[salts] lane ${k + 1}: ${used} answers`);
+	}
+
+	await Promise.all(Array.from({ length: lanes }, (_, k) => lane(k)));
 	out.end();
 	console.log(`[salts] done: ${answered} answered, ${queue.length} left`);
 	setTimeout(() => process.exit(0), 1500);

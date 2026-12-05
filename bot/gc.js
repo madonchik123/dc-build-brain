@@ -20,8 +20,9 @@ const DetailsRequest = root.lookupType('CMsgGCMatchDetailsRequest');
 const DetailsResponse = root.lookupType('CMsgGCMatchDetailsResponse');
 
 class DotaGC {
-	constructor() {
-		this.user = new SteamUser({ autoRelogin: true });
+	// proxy: "http://user:pass@host:port", or nothing for a direct connection
+	constructor(proxy) {
+		this.user = new SteamUser(proxy ? { autoRelogin: true, httpProxy: proxy } : { autoRelogin: true });
 		this.ready = false;
 		this.waiting = new Map(); // match id -> resolve, the GC answers one request at a time per id
 		this.user.on('receivedFromGC', (appid, type, payload) => this.onMessage(appid, type, payload));

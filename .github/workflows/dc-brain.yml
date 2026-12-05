@@ -1,6 +1,9 @@
-# daily: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
+# twice a day: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
 # rebuild the site and the in-game data
+#   budget    2500 matches a run; an account gives at most 50 a run (100 a day), a proxy 250 a run
+#             (500 a day), so 50 accounts on 10 proxies cover 5000 a day
 #   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line
+#             STEAM_PROXIES: one "host:port:user:pass" per line; account i uses proxy i % count
 #   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
 #   site      branch "dc-brain-data": index.html, meta.json, names.json, game/ (served by Pages
 #             and read by the game script through jsDelivr)
@@ -9,17 +12,25 @@ name: DC Build Brain
 on:
   schedule:
     - cron: "20 5 * * *"
+    - cron: "20 17 * * *"
   workflow_dispatch:
     inputs:
       count:
-        description: "matches to try (backfill: 20000+)"
-        default: "3000"
+        description: "matches to try"
+        default: "2500"
       hours:
         description: "how far back to sample, in hours (Act 2 began 2026-12-03)"
         default: "24"
       minutes:
         description: "time budget for asking salts, in minutes"
         default: "240"
+      since:
+        description: "start the stats over from this day (YYYYMMDD), e.g. after a patch; kept until changed"
+        default: ""
+      publish_only:
+        description: "skip fetching, only rebuild from the stored rows (after a local batch)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -30,6 +41,7 @@ concurrency:
 
 jobs:
   salts:
+    if: ${{ !inputs.publish_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -46,16 +58,18 @@ jobs:
       - name: Pick matches
         run: |
           python -I tools/collect_ids.py --out ids.txt \
-            --count "${{ github.event.inputs.count || '3000' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
+            --count "${{ github.event.inputs.count || '2500' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
             --skip seen_ids.txt
 
       - name: Get replay salts
         working-directory: bot
         env:
           STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
+          STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
         run: |
           npm ci --omit=dev
-          node salts.js ../ids.txt ../salts.jsonl --rate 1.5 --minutes "${{ github.event.inputs.minutes || '240' }}"
+          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 250 \
+            --minutes "${{ github.event.inputs.minutes || '240' }}"
 
       - name: Split for the downloaders
         run: |
@@ -76,6 +90,7 @@ jobs:
 
   replays:
     needs: salts
+    if: ${{ !inputs.publish_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -136,12 +151,14 @@ jobs:
           python-version: "3.12"
 
       - uses: actions/download-artifact@v5
+        if: ${{ !inputs.publish_only }}
         with:
           pattern: rows-*
           path: new_rows
           merge-multiple: true
 
       - uses: actions/download-artifact@v5
+        if: ${{ !inputs.publish_only }}
         with:
           name: salts
           path: shards
@@ -167,6 +184,10 @@ jobs:
           mkdir -p window
           gh release download dc-brain-rows --pattern 'rows-*.jsonl.gz' --dir all_rows --clobber
           cutoff=$(date -u -d "$WINDOW_DAYS days ago" +%Y%m%d)
+          # a restart date set by hand stays in the data branch until it's changed
+          if [ -n "${{ github.event.inputs.since }}" ]; then echo "${{ github.event.inputs.since }}" > data/since.txt; fi
+          if [ -f data/since.txt ] && [ "$(cat data/since.txt)" -gt "$cutoff" ]; then cutoff=$(cat data/since.txt); fi
+          echo "rows from $cutoff"
           for f in all_rows/rows-*.jsonl.gz; do
             day=$(basename "$f" | sed -n 's/^rows-\([0-9]\{8\}\)-.*/\1/p')
             if [ "$day" -ge "$cutoff" ]; then cp "$f" window/; fi
@@ -176,8 +197,16 @@ jobs:
             --out data/meta.json --game-dir data/game --names data/names.json
           cp site/index.html data/names.json data/
           touch data/.nojekyll
-          # every id asked today, so the next run picks new matches
-          python -I -c "import json; [print(json.loads(l)['match_id']) for l in open('shards/all.jsonl')]" >> data/seen_ids.txt
+          # every id asked or parsed (local batches too), so the next run picks new matches
+          if [ -f shards/all.jsonl ]; then
+            python -I -c "import json; [print(json.loads(l)['match_id']) for l in open('shards/all.jsonl')]" >> data/seen_ids.txt
+          fi
+          python -I -c "
+          import glob, gzip, json
+          for p in glob.glob('window/*.jsonl.gz'):
+              for l in gzip.open(p, 'rt'):
+                  if l.strip(): print(json.loads(l)['match_id'])" >> data/seen_ids.txt
+          sort -u data/seen_ids.txt -o data/seen_ids.txt
           tail -n 300000 data/seen_ids.txt > seen && mv seen data/seen_ids.txt
           date -u +%Y-%m-%dT%H:%M:%SZ > data/version.txt
 

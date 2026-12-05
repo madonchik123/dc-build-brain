@@ -20,12 +20,19 @@ MAIN_SLOTS = range(6)
 
 
 def read_rows(folder):
+    # a match parsed twice (a local batch and the daily run) counts once
+    seen = set()
     for path in sorted(glob.glob(os.path.join(folder, "**", "*.jsonl*"), recursive=True)):
         opener = gzip.open if path.endswith(".gz") else open
         with opener(path, "rt", encoding="utf-8") as f:
             for line in f:
                 if line.strip():
-                    yield json.loads(line)
+                    row = json.loads(line)
+                    key = row.get("match_id")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    yield row
 
 
 def short(name, prefix):
