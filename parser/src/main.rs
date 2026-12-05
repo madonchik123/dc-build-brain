@@ -1,6 +1,7 @@
 // dc_replay extract <replay> <match id>   one JSON line per match
 // dc_replay probe <replay>                 dump Dark Carnival entities and fields once a minute
 mod extract;
+mod scan;
 
 use source2_demo::prelude::*;
 use std::collections::BTreeSet;
@@ -105,6 +106,15 @@ fn probe(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn scan(path: &str) -> anyhow::Result<()> {
+    let bytes = read_replay(path)?;
+    let mut parser = Parser::new(&bytes)?;
+    let scan = parser.register_observer::<scan::Scan>();
+    parser.run_to_end()?;
+    print!("{}", scan.borrow().log);
+    Ok(())
+}
+
 fn extract(path: &str, match_id: &str) -> anyhow::Result<()> {
     let bytes = read_replay(path)?;
     let mut parser = Parser::new(&bytes)?;
@@ -120,6 +130,7 @@ fn main() -> anyhow::Result<()> {
     match (args.get(1).map(String::as_str), args.get(2)) {
         (Some("probe"), Some(path)) => probe(path),
         (Some("extract"), Some(path)) => extract(path, args.get(3).map(String::as_str).unwrap_or("0")),
-        _ => anyhow::bail!("usage: dc_replay probe|extract <replay.dem[.bz2]> [match id]"),
+        (Some("scan"), Some(path)) => scan(path),
+        _ => anyhow::bail!("usage: dc_replay probe|extract|scan <replay.dem[.bz2]> [match id]"),
     }
 }

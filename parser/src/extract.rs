@@ -116,6 +116,9 @@ struct ShopRound {
 #[derive(Default)]
 struct PlayerTrack {
     hero: String,
+    // pre-run upgrades: type id -> total value of the nodes taken in that chain
+    upgrades: BTreeMap<i64, f32>,
+    upgrade_samples: u32,
     hero_npc: Option<String>,
     skill_order: Vec<String>,
     ability_levels: BTreeMap<String, i64>,
@@ -144,6 +147,28 @@ pub struct Extract {
 }
 
 impl Extract {
+    /// The upgrade tree is applied as one modifier_dark_carnival_game_mode_modifier per
+    /// upgrade type. The entry keeps the type id in its attack_speed field and the chain's
+    /// total value in custom_float_values[0].
+    fn upgrades_of(ctx: &Context, hero_index: u32) -> BTreeMap<i64, f32> {
+        use source2_demo::proto::{CDotaModifierBuffTableEntry, Message};
+        let mut out = BTreeMap::new();
+        let Ok(names) = ctx.string_tables().get_by_name("ModifierNames") else { return out };
+        let Some(class) = names.iter().position(|r| r.key() == "modifier_dark_carnival_game_mode_modifier") else { return out };
+        let Ok(active) = ctx.string_tables().get_by_name("ActiveModifiers") else { return out };
+        for row in active.iter() {
+            let Some(v) = row.value() else { continue };
+            let Ok(m) = CDotaModifierBuffTableEntry::decode(v) else { continue };
+            if m.modifier_class != Some(class as i32) || m.parent.unwrap_or(NO_HANDLE) & 0x3fff != hero_index {
+                continue;
+            }
+            if let (Some(id), Some(&value)) = (m.attack_speed, m.custom_float_values.first()) {
+                out.insert(id as i64, value);
+            }
+        }
+        out
+    }
+
     fn find<'a>(ctx: &'a Context, class: &str) -> Option<&'a Entity> {
         ctx.entities().get_by_class_name(class).ok()
     }
@@ -194,6 +219,13 @@ impl Extract {
             track.hero = hero.class().name().trim_start_matches("CDOTA_Unit_Hero_").to_string();
             if track.hero_npc.is_none() {
                 track.hero_npc = entity_name(ctx, hero);
+            }
+            // the modifiers go on as the hero spawns; the first half minute covers it
+            if track.upgrade_samples < 30 {
+                track.upgrade_samples += 1;
+                for (id, value) in Self::upgrades_of(ctx, hero.index()) {
+                    track.upgrades.insert(id, value);
+                }
             }
             self.ability_changes(ctx, hero, pid);
             let new_keys = self.shop_sample(mode, pid);
@@ -504,6 +536,7 @@ impl Extract {
                     "slot": pid,
                     "hero": t.hero_npc.clone().unwrap_or_else(|| t.hero.clone()),
                     "skill_order": t.skill_order,
+                    "upgrades": t.upgrades.iter().map(|(id, v)| (id.to_string(), json!(v))).collect::<Map<_, _>>(),
                     "final": t.last,
                     "rounds": t.rounds.iter().map(|(r, v)| (r.to_string(), round_summary(v))).collect::<Map<_, _>>(),
                     "shop": shop,
