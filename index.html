@@ -81,7 +81,7 @@
 <script>
 const CDN = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react';
 const DIFFICULTY = ['Clown', 'Joker', 'Jester', 'Harlequin', 'Puppet King', 'Insanity'];
-// What each event NPC's options do, in words a player recognises from the dialog.
+// event NPC options, in the dialog's own words
 const OPTION_LABELS = {
 	grow: 'Grow (+HP)', shrink: 'Shrink', gold: 'Take the gold', random_gold: 'Reach for the chest', gain: 'Take the sure gold',
 	buy: 'Buy souvenir', buy_second: 'Buy second souvenir', souvenir_augment: 'Souvenir augment',
@@ -96,7 +96,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const pct = (x) => (x == null ? '–' : (x * 100).toFixed(1) + '%');
 const heroShort = (npc) => npc.replace('npc_dota_hero_', '');
 const title = (s) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-// The replay stores difficulty from 1 (Clown); no run in the first samples had a 0.
+// difficulty starts at 1 (Clown)
 const diffName = (d) => (d === 'all' ? 'All' : (DIFFICULTY[Math.min(+d - 1, 5)] || 'Level ' + d) + (+d > 6 ? ' +' + (d - 6) : ''));
 
 function nameOf(key) {
@@ -105,7 +105,7 @@ function nameOf(key) {
 }
 function heroName(npc) { return NAMES[npc] || title(heroShort(npc)); }
 
-// Augment ids look like <hero>_<ability>_<stat>; show "Ability: stat".
+// augment ids look like <hero>_<ability>_<stat>
 function augmentName(a) {
 	const keys = Object.keys(NAMES);
 	let best = '';
