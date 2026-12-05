@@ -11,8 +11,8 @@ name: DC Build Brain
 
 on:
   schedule:
-    - cron: "20 5 * * *"
-    - cron: "20 17 * * *"
+    - cron: "37 5 * * *"
+    - cron: "37 17 * * *"
   workflow_dispatch:
     inputs:
       count:
