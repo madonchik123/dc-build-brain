@@ -1,7 +1,7 @@
-# twice a day: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
+# every 6 hours: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
 # rebuild the site and the in-game data
-#   budget    2500 matches a run; an account gives at most 50 a run (100 a day), a proxy 250 a run
-#             (500 a day), so 50 accounts on 10 proxies cover 5000 a day
+#   budget    2500 matches a run; an account gives at most 50 a run (200 a day), a proxy 250 a run
+#             (1000 a day), so 50 accounts on 10 proxies cover up to 10000 a day
 #   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line
 #             STEAM_PROXIES: one "host:port:user:pass" per line; account i uses proxy i % count
 #   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
@@ -11,8 +11,7 @@ name: DC Build Brain
 
 on:
   schedule:
-    - cron: "37 5 * * *"
-    - cron: "37 17 * * *"
+    - cron: "37 */6 * * *"
   workflow_dispatch:
     inputs:
       count:
