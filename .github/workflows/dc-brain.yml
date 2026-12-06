@@ -73,7 +73,7 @@ jobs:
           STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
         run: |
           npm ci --omit=dev
-          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 250 \
+          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 500 \
             --minutes "${{ github.event.inputs.minutes || '240' }}"
 
       - name: Salts a local batch left
