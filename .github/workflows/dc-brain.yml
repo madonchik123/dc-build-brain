@@ -16,7 +16,7 @@ on:
     inputs:
       count:
         description: "matches to try"
-        default: "2500"
+        default: "5000"
       hours:
         description: "how far back to sample, in hours (Act 2 began 2026-12-03)"
         default: "24"
