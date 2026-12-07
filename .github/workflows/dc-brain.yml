@@ -16,7 +16,7 @@ on:
     inputs:
       count:
         description: "matches to try"
-        default: "5000"
+        default: "3000"
       hours:
         description: "how far back to sample, in hours (Act 2 began 2026-12-03)"
         default: "24"
@@ -73,7 +73,7 @@ jobs:
           STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
         run: |
           npm ci --omit=dev
-          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 500 \
+          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 300 \
             --minutes "${{ github.event.inputs.minutes || '240' }}"
 
       - name: Salts a local batch left
