@@ -62,7 +62,7 @@ jobs:
         if: ${{ !inputs.salts_asset }}
         run: |
           python -I tools/collect_ids.py --out ids.txt \
-            --count "${{ github.event.inputs.count || '2500' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
+            --count "${{ github.event.inputs.count || '3000' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
             --skip seen_ids.txt
 
       - name: Get replay salts
