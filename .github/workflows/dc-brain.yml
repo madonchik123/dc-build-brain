@@ -11,7 +11,7 @@ name: DC Build Brain
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "7 */6 * * *"
       timezone: "Europe/Moscow"
   workflow_dispatch:
     inputs:
