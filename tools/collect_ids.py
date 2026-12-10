@@ -58,14 +58,19 @@ def main():
     # replays take a few minutes to show up, so stay an hour behind the newest match
     hi = top - IDS_PER_HOUR
     lo = hi - int(args.hours * IDS_PER_HOUR)
-    # random() so the sample covers the whole window, not just its oldest hours
+    # Fetch a wider pool so exclusions don't leave the replacement batch too small.
     rows = explorer(
         f"select match_id from public_matches where match_id between {lo} and {hi} "
-        f"and game_mode = 19 and duration >= {args.min_duration} order by random() limit {args.count * 2}"
+        f"and game_mode = 19 and duration >= {args.min_duration} order by random() limit {args.count * 10}"
     )
-    picked = [str(r["match_id"]) for r in rows if str(r["match_id"]) not in skip][: args.count]
+    picked = list(dict.fromkeys(
+        str(r["match_id"]) for r in rows if str(r["match_id"]) not in skip
+    ))[: args.count]
+
     with open(args.out, "w", encoding="utf-8") as f:
-        f.write("\n".join(picked) + "\n")
+        if picked:
+            f.write("\n".join(picked) + "\n")
+
     print(f"window {lo}..{hi}: {len(picked)} ids")
 
 
