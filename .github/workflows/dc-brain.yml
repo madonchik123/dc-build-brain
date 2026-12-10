@@ -75,7 +75,36 @@ jobs:
         run: |
           npm ci --omit=dev
           node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 300 \
-            --minutes "${{ github.event.inputs.minutes || '240' }}"
+            --minutes "${{ github.event.inputs.minutes || '240' }}" \
+            --deferred-out ../deferred_ids.txt
+
+      - name: Replace unresolved matches with a fresh sample
+        if: ${{ !inputs.salts_asset }}
+        env:
+          STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
+          STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
+        run: |
+          if [ ! -s deferred_ids.txt ]; then
+            echo "No unresolved matches; no replacement batch needed."
+            exit 0
+          fi
+
+          count=$(wc -l < deferred_ids.txt | tr -d ' ')
+          echo "Sampling $count fresh replacement match IDs."
+
+          python -I tools/collect_ids.py --out replacement_ids.txt \
+            --count "$count" --hours "${{ github.event.inputs.hours || '24' }}" \
+            --skip seen_ids.txt --skip ids.txt
+
+          replacement_count=$(wc -l < replacement_ids.txt | tr -d ' ')
+          echo "Collected $replacement_count replacement IDs."
+
+          if [ "$replacement_count" -gt 0 ]; then
+            cd bot
+            node salts.js ../replacement_ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 300 \
+              --minutes 60 \
+              --deferred-out ../replacement_deferred_ids.txt
+          fi
 
       - name: Salts a local batch left
         if: ${{ inputs.salts_asset }}
@@ -235,6 +264,3 @@ jobs:
           git add -A
           git commit -m "DC Build Brain $(cat version.txt)" || exit 0
           git push origin dc-brain-data
-          for f in version.txt game/index.json; do
-            curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@dc-brain-data/$f" || true
-          done
