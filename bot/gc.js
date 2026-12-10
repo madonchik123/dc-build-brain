@@ -1,281 +1,197 @@
 
-// minimal Dota 2 GC client; match details carry the replay salt
-'use strict';
-
-const path = require('path');
-const SteamUser = require('steam-user');
-const protobuf = require('protobufjs');
-
-const DOTA = 570;
-const MSG = {
-	ClientWelcome: 4004,
-	ClientHello: 4006,
-	MatchDetailsRequest: 7095,
-	MatchDetailsResponse: 7096,
-};
-
-const root = new protobuf.Root().loadSync(
-	path.join(__dirname, 'dota_gc.proto'),
-	{ keepCase: true },
-);
-
-const Hello = root.lookupType('CMsgClientHello');
-const DetailsRequest = root.lookupType('CMsgGCMatchDetailsRequest');
-const DetailsResponse = root.lookupType('CMsgGCMatchDetailsResponse');
+const SteamUser = require("steam-user");
+const SteamGC = require("steam-user");
+const dota = require("./dota");
 
 class DotaGC {
-	constructor(proxy, label = '?') {
-		this.label = label;
-		this.user = new SteamUser(
-			proxy
-				? { autoRelogin: true, httpProxy: proxy }
-				: { autoRelogin: true },
-		);
+  constructor(proxy, label = "gc") {
+    this.proxy = proxy;
+    this.label = label;
+    this.client = new SteamUser({ httpProxy: proxy || undefined });
+    this.gc = null;
+    this.waiting = new Map();
+    this.welcome = false;
+    this.closed = false;
+    this.helloTimer = null;
 
-		this.ready = false;
-		this.waiting = new Map();
-		this.helloTimer = null;
-		this.closed = false;
+    this.client.on("error", (err) => {
+      console.error(`[${this.label}] Steam error:`, err?.message || err);
+    });
 
-		this.user.on('receivedFromGC', (appid, type, payload) => {
-			console.log(
-				`[gc account ${this.label}] received app=${appid} type=${type} bytes=${payload?.length ?? 0}`,
-			);
-			this.onMessage(appid, type, payload);
-		});
+    this.client.on("disconnected", (eresult, msg) => {
+      console.log(`[${this.label}] disconnected:`, eresult, msg || "");
+    });
 
-		this.user.on('error', (err) => {
-			console.error(
-				`[gc account ${this.label}] Steam error:`,
-				err.eresult ?? '',
-				err.message,
-			);
-		});
+    this.client.on("loggedOn", () => {
+      console.log(`[${this.label}] logged on`);
+      this.client.gamesPlayed([570]);
+      this.startHello();
+    });
 
-		this.user.on('disconnected', (eresult, msg) => {
-			console.error(
-				`[gc account ${this.label}] disconnected:`,
-				eresult,
-				msg ?? '',
-			);
-		});
+    this.client.on("steamGuard", (domain, callback) => {
+      console.error(`[${this.label}] Steam Guard required:`, domain || "");
+      callback("");
+    });
 
-		this.user.on('loggedOn', (details) => {
-			console.log(
-				`[gc account ${this.label}] logged on`,
-				details?.eresult ?? '',
-			);
-		});
+    this.client.on("receivedFromGC", (appid, msgType, payload) => {
+      if (appid !== 570) return;
 
-		this.user.on('steamGuard', () => {
-			console.error(
-				`[gc account ${this.label}] Steam Guard challenge requested`,
-			);
-		});
-	}
+      console.log(
+        `[${this.label}] GC message type=${msgType} bytes=${payload?.length || 0}`
+      );
 
-	connect(refreshToken) {
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => {
-				reject(new Error('no GC welcome after 90 seconds'));
-			}, 90000);
+      try {
+        const proto = this.client._handlers?.[appid];
+        if (!proto) return;
 
-			const fail = (err) => {
-				clearTimeout(timer);
-				clearInterval(this.helloTimer);
-				this.helloTimer = null;
-				reject(err);
-			};
+        const header = msgType & 0x7fffffff;
 
-			this.onWelcome = () => {
-				clearTimeout(timer);
-				clearInterval(this.helloTimer);
-				this.helloTimer = null;
+        if (header === 9110) {
+          this.welcome = true;
+          console.log(`[${this.label}] ClientWelcome received`);
+          return;
+        }
 
-				console.log(
-					`[gc account ${this.label}] GC connection ready`,
-				);
+        if (header !== 9098) return;
 
-				resolve();
-			};
+        const msg = dota.CMsgGCMatchDetailsResponse.decode(payload, {
+          longs: String,
+          enums: String,
+          defaults: true,
+        });
 
-			this.user.once('loggedOn', () => {
-				this.user.gamesPlayed([DOTA]);
+        const id = msg.match?.match_id
+          ? String(msg.match.match_id)
+          : undefined;
 
-				const hello = Hello.encode({
-					engine: 1,
-					client_session_need: 104,
-				}).finish();
+        console.log(
+          `[${this.label}] MatchDetailsResponse result=${msg.result} match=${id || "none"} salt=${!!msg.match?.replay_salt}`
+        );
 
-				const send = () => {
-					if (this.closed) return;
+        // Never assign an ID-less response to an arbitrary pending request.
+        // A late response could otherwise be mistaken for another match.
+        const key = id && this.waiting.has(id) ? id : undefined;
 
-					try {
-						this.user.sendToGC(
-							DOTA,
-							MSG.ClientHello,
-							{},
-							Buffer.from(hello),
-						);
-					} catch (err) {
-						console.error(
-							`[gc account ${this.label}] ClientHello error:`,
-							err.message,
-						);
-					}
-				};
+        if (key) {
+          const pending = this.waiting.get(key);
+          this.waiting.delete(key);
+          clearTimeout(pending.timer);
+          pending.resolve(msg);
+        }
+      } catch (err) {
+        console.error(`[${this.label}] GC decode error:`, err?.message || err);
+      }
+    });
+  }
 
-				send();
-				this.helloTimer = setInterval(send, 5000);
-			});
+  startHello() {
+    if (this.helloTimer) clearInterval(this.helloTimer);
 
-			this.user.logOn({ refreshToken });
-		});
-	}
+    const sendHello = () => {
+      if (this.closed || this.welcome) return;
 
-	onMessage(appid, type, payload) {
-		if (appid !== DOTA) return;
+      try {
+        this.client.sendToGC(
+          570,
+          4006,
+          {},
+          Buffer.alloc(0)
+        );
+      } catch (err) {
+        console.error(`[${this.label}] ClientHello error:`, err?.message || err);
+      }
+    };
 
-		if (type === MSG.ClientWelcome) {
-			console.log(
-				`[gc account ${this.label}] received ClientWelcome`,
-			);
+    sendHello();
+    this.helloTimer = setInterval(sendHello, 5000);
+  }
 
-			this.ready = true;
+  async connect(refreshToken) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error(`[${this.label}] ClientWelcome timeout`));
+      }, 90000);
 
-			if (this.onWelcome) {
-				const callback = this.onWelcome;
-				this.onWelcome = null;
-				callback();
-			}
+      const onWelcome = () => {
+        if (!this.welcome) return;
+        clearTimeout(timeout);
+        clearInterval(this.helloTimer);
+        this.helloTimer = null;
+        resolve();
+      };
 
-			return;
-		}
+      const interval = setInterval(() => {
+        if (this.welcome) {
+          clearInterval(interval);
+          onWelcome();
+        }
+      }, 250);
 
-		if (type !== MSG.MatchDetailsResponse) return;
+      this.client.logOn({
+        refreshToken,
+      });
+    });
+  }
 
-		let msg;
+  matchDetails(matchId, timeoutMs = 20000) {
+    const id = String(matchId);
 
-		try {
-			msg = DetailsResponse.toObject(
-				DetailsResponse.decode(payload),
-				{ longs: String },
-			);
-		} catch (err) {
-			console.error(
-				`[gc account ${this.label}] failed to decode match response:`,
-				err.message,
-			);
-			return;
-		}
+    if (this.closed) {
+      return Promise.resolve(null);
+    }
 
-		const id = msg.match?.match_id != null
-			? String(msg.match.match_id)
-			: undefined;
+    if (this.waiting.has(id)) {
+      return Promise.resolve(null);
+    }
 
-		console.log(
-			`[gc account ${this.label}] match-details response result=${msg.result ?? 'missing'} match_id=${id ?? 'none'} has_match=${Boolean(msg.match)} salt=${Boolean(msg.match?.replay_salt)}`,
-		);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        console.log(`[${this.label}] MatchDetails timeout: ${id}`);
+        resolve(null);
+      }, timeoutMs);
 
-		// A response with an ID must match that exact request.
-		// ID-less responses can only be assigned when exactly one request
-		// is pending on this connection.
-		const key = id
-			? (this.waiting.has(id) ? id : undefined)
-			: (this.waiting.size === 1
-				? this.waiting.keys().next().value
-				: undefined);
+      this.waiting.set(id, { resolve, timer });
 
-		if (key === undefined) {
-			console.warn(
-				`[gc account ${this.label}] unmatched match-details response`,
-			);
-			return;
-		}
+      try {
+        this.client.sendToGC(
+          570,
+          9097,
+          {},
+          dota.CMsgGCMatchDetailsRequest.encode({
+            match_id: id,
+          }).finish()
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        this.waiting.delete(id);
+        console.error(
+          `[${this.label}] MatchDetails send error ${id}:`,
+          err?.message || err
+        );
+        resolve(null);
+      }
+    });
+  }
 
-		const resolve = this.waiting.get(key);
+  close() {
+    this.closed = true;
 
-		if (resolve) {
-			this.waiting.delete(key);
-			resolve(msg);
-		}
-	}
+    if (this.helloTimer) {
+      clearInterval(this.helloTimer);
+      this.helloTimer = null;
+    }
 
-	matchDetails(matchId, timeoutMs = 15000) {
-		const key = String(matchId);
+    for (const [id, pending] of this.waiting) {
+      clearTimeout(pending.timer);
+      pending.resolve(null);
+      this.waiting.delete(id);
+    }
 
-		if (!this.ready || this.closed) {
-			return Promise.resolve(null);
-		}
-
-		return new Promise((resolve) => {
-			const timer = setTimeout(() => {
-				this.waiting.delete(key);
-
-				console.error(
-					`[gc account ${this.label}] match-details timeout for ${key} after ${timeoutMs}ms`,
-				);
-
-				resolve(null);
-			}, timeoutMs);
-
-			this.waiting.set(key, (msg) => {
-				clearTimeout(timer);
-				resolve(msg);
-			});
-
-			console.log(
-				`[gc account ${this.label}] requesting match ${key}`,
-			);
-
-			try {
-				const body = DetailsRequest.encode({
-					match_id: key,
-				}).finish();
-
-				this.user.sendToGC(
-					DOTA,
-					MSG.MatchDetailsRequest,
-					{},
-					Buffer.from(body),
-				);
-			} catch (err) {
-				clearTimeout(timer);
-				this.waiting.delete(key);
-
-				console.error(
-					`[gc account ${this.label}] request send failed:`,
-					err.message,
-				);
-
-				resolve(null);
-			}
-		});
-	}
-
-	close() {
-		if (this.closed) return;
-
-		this.closed = true;
-		this.ready = false;
-
-		clearInterval(this.helloTimer);
-		this.helloTimer = null;
-
-		for (const [key, resolve] of this.waiting) {
-			this.waiting.delete(key);
-			resolve(null);
-		}
-
-		try {
-			this.user.logOff();
-		} catch (err) {
-			console.error(
-				`[gc account ${this.label}] logoff error:`,
-				err.message,
-			);
-		}
-	}
+    try {
+      this.client.logOff();
+    } catch {}
+  }
 }
 
-module.exports = { DotaGC };
+module.exports = DotaGC;
