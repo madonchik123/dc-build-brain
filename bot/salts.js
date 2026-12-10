@@ -1,4 +1,3 @@
-
 // node salts.js <ids.txt> <out.jsonl> [--rate 1] [--per-account 50] [--per-proxy 250] [--minutes 240]
 // Tokens: STEAM_REFRESH_TOKENS, else .refresh_tokens / .refresh_token.
 // Proxies: STEAM_PROXIES, else .proxies. Account i stays on proxy i % proxy count.
@@ -13,6 +12,11 @@ function arg(name, fallback) {
   if (i < 0 || process.argv[i + 1] == null) return fallback;
   const value = Number(process.argv[i + 1]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function stringArg(name, fallback = null) {
+  const i = process.argv.indexOf(name);
+  return i < 0 || process.argv[i + 1] == null ? fallback : process.argv[i + 1];
 }
 
 function lines(envName, files) {
@@ -52,6 +56,7 @@ const MAX_ATTEMPTS_PER_MATCH = 3;
   const perAccount = arg('--per-account', 50);
   const perProxy = arg('--per-proxy', 250);
   const deadline = Date.now() + arg('--minutes', 240) * 60000;
+  const deferredOut = stringArg('--deferred-out');
 
   const tokens = lines('STEAM_REFRESH_TOKENS', ['.refresh_tokens', '.refresh_token']);
   if (tokens.length === 0) {
@@ -84,6 +89,7 @@ const MAX_ATTEMPTS_PER_MATCH = 3;
   )];
   const queue = ids.filter((id) => !done.has(id));
   const attempts = new Map();
+  const deferred = new Set();
   const inFlight = new Set();
   const attemptedByAccount = new Map();
   const total = queue.length;
@@ -104,6 +110,7 @@ const MAX_ATTEMPTS_PER_MATCH = 3;
       queue.push(id);
       console.log(`[salts] retry queued ${id} (${count}/${MAX_ATTEMPTS_PER_MATCH}): ${reason}`);
     } else {
+      deferred.add(id);
       console.log(`[salts] deferred ${id} after ${count} attempts: ${reason}; eligible next workflow run`);
     }
   }
@@ -122,7 +129,10 @@ const MAX_ATTEMPTS_PER_MATCH = 3;
         continue;
       }
 
-      if ((attempts.get(id) || 0) >= MAX_ATTEMPTS_PER_MATCH) continue;
+      if ((attempts.get(id) || 0) >= MAX_ATTEMPTS_PER_MATCH) {
+        deferred.add(id);
+        continue;
+      }
       return id;
     }
     return null;
@@ -229,8 +239,20 @@ const MAX_ATTEMPTS_PER_MATCH = 3;
     await new Promise((resolve) => out.end(resolve));
   }
 
+  // Include retry-limit failures and work left when the account/proxy budget
+  // or time limit ran out. The workflow can replace these with fresh IDs.
+  const unresolved = new Set([...deferred, ...queue]);
+
+  if (deferredOut) {
+    fs.writeFileSync(
+      deferredOut,
+      unresolved.size ? [...unresolved].join('\n') + '\n' : '',
+      'utf8',
+    );
+  }
+
   console.log(
-    `[salts] done: ${salts} salts, ${requests} requests, ${queue.length} queued/deferred for later`,
+    `[salts] done: ${salts} salts, ${requests} requests, ${unresolved.size} unresolved for replacement/next run`,
   );
 })().catch((err) => {
   console.error('[salts]', err.stack || err.message || err);
