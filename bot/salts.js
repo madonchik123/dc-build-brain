@@ -44,7 +44,7 @@ function proxyUrl(line) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const MAX_ATTEMPTS_PER_MATCH = 3;
+const MAX_ATTEMPTS_PER_MATCH = 1;
 
 (async () => {
   const [idsFile, outFile] = process.argv.slice(2);
