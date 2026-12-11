@@ -124,7 +124,9 @@ class Health {
     const rec = this.accountRecord(token);
     rec.status = status;
     rec.evidence = evidence;
-    rec.quarantinedUntil = iso(now() + ms);
+    // Never shorten a longer verdict: a 3-hour proxy block must not cut a
+    // 7-day ban down to an evening.
+    rec.quarantinedUntil = iso(Math.max(Date.parse(rec.quarantinedUntil || 0) || 0, now() + ms));
     this.save();
     if (this.verbose) {
       console.log(`[health] account ${digest(token)} -> ${status} until ${rec.quarantinedUntil} (${evidence})`);
@@ -136,7 +138,7 @@ class Health {
     if (!rec) return;
     rec.status = status;
     rec.evidence = evidence;
-    rec.quarantinedUntil = iso(now() + ms);
+    rec.quarantinedUntil = iso(Math.max(Date.parse(rec.quarantinedUntil || 0) || 0, now() + ms));
     this.save();
     if (this.verbose) console.log(`[health] proxy ${digest(proxy)} -> ${status} until ${rec.quarantinedUntil} (${evidence})`);
   }
@@ -144,7 +146,7 @@ class Health {
   quarantineIp(ipKey, ms, evidence) {
     const rec = this.ipRecord(ipKey);
     rec.evidence = evidence;
-    rec.quarantinedUntil = iso(now() + ms);
+    rec.quarantinedUntil = iso(Math.max(Date.parse(rec.quarantinedUntil || 0) || 0, now() + ms));
     this.save();
     if (this.verbose) console.log(`[health] ip ${ipKey} -> throttled until ${rec.quarantinedUntil} (${evidence})`);
   }
