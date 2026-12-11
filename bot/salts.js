@@ -406,6 +406,12 @@ function proxyUrl(line) {
   }
 
   const silentByIp = new Map(); // ipKey -> Set(token) retired without a salt this run
+  const saltsByGateway = new Map(); // proxy or 'direct' -> salts answered this run
+  const quietLanes = new Map(); // proxy -> accounts that got nothing from it this run
+  function credit(gateway) {
+    const key = gateway || 'direct';
+    saltsByGateway.set(key, (saltsByGateway.get(key) || 0) + 1);
+  }
 
   // Decide whether an account, its proxy, or its IP caused the silence, then remember
   // the verdict so the next run does not pay for the same lesson.
@@ -416,6 +422,19 @@ function proxyUrl(line) {
     const hadSalts = state.got > 0;
 
     health.noteSilence(token, proxy, ipKey, silentIds.length, hadSalts);
+
+    // A lane that answered nothing while the GC was clearly serving someone else
+    // is a bad proxy, even when no other account happened to ask the same match.
+    // A previously working account is proof enough; an unknown account needs a
+    // second quiet account on the same proxy (checked after the lanes finish).
+    if (!hadSalts && proxy && state.used >= 3 && salts > 0 && (saltsByGateway.get(proxy) || 0) === 0) {
+      if (health.hadSaltsRecently(token)) {
+        health.blockProxy(proxy, `${state.used} requests, no salt, while other lanes answered`, 6 * 36e5);
+        console.log(`[${accountKey}] proxy answered nothing in ${state.used} requests, quarantined for 6h`);
+      } else {
+        quietLanes.set(proxy, (quietLanes.get(proxy) || 0) + 1);
+      }
+    }
 
     // How many of the failed matches did some other account answer? Those are the
     // only failures that say anything about this lane.
@@ -538,6 +557,7 @@ function proxyUrl(line) {
           const msg = await gc.matchDetails(id, timeoutMs);
           if (finish(id, msg)) {
             state.got++;
+            credit(proxy);
             state.quiet = 0;
             health.noteSuccess(token, proxy, proxy ? digest(proxy) : 'direct');
           } else {
@@ -616,7 +636,7 @@ function proxyUrl(line) {
         if (lane.entry !== first) tried.add(`${lane.entry.accountKey}:${id}`);
         const r = await probeSalt(lane.entry.token, lane.proxy, id, `canary-${lane.tag.replace(/\s+/g, '-')}`);
         if (r.msg) {
-          finish(id, r.msg);
+          if (finish(id, r.msg)) credit(lane.proxy);
           reached++;
         }
         if (r.ok) answered++;
@@ -702,6 +722,17 @@ function proxyUrl(line) {
   for (const [ipKey, tokenSet] of silentByIp) {
     if (health.detectIpThrottle(ipKey, [...tokenSet])) {
       console.log(`[health] ip ${ipKey} looks throttled: ${tokenSet.size} accounts went silent on it`);
+    }
+  }
+
+  // An unknown account going quiet is weak evidence. Two of them behind the same
+  // proxy, on a run where other lanes answered, is a proxy verdict.
+  if (salts > 0) {
+    for (const [proxy, count] of quietLanes) {
+      if (count >= 2 && !((saltsByGateway.get(proxy) || 0) > 0)) {
+        health.blockProxy(proxy, `${count} accounts answered nothing through it while other lanes did`, 6 * 36e5);
+        console.log(`[health] proxy ${digest(proxy)} answered nothing for ${count} accounts, quarantined for 6h`);
+      }
     }
   }
 

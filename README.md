@@ -55,11 +55,18 @@ Both counters live in a ledger on the `dc-brain-data` branch and are enforced, n
 |---|---|---|
 | requests per account per UTC day | 100 | `--account-daily` |
 | requests per IP per UTC day | 500 | `--ip-daily` |
-| accounts behind one IP per day | 4 | `--accounts-per-ip` |
+| accounts behind one IP per day | computed | `--accounts-per-ip` |
 
-`node bot/capacity.js --accounts N --proxies P` prints what the day holds and which limit binds.
-The schedule is 4 runs a day, so each account gets `--per-account 25` per run. Going over these
-is how accounts get shadowbanned: 100 requests in one run is fine, 100 four times in a day is not.
+Nothing about the round is hardcoded. Before the ids are picked, the workflow runs
+`node bot/capacity.js --accounts N --proxies P --health health.json --emit-env`. It reads the
+account and proxy pools, subtracts whatever `health.json` quarantined, works out whether accounts
+or IPs bind, and writes `MATCH_COUNT`, `ACCOUNTS_PER_IP` and `PER_ACCOUNT` for the rest of the
+run. Ten proxies with 121 accounts produce 1,250 ids a round (5 accounts per proxy); two thousand
+proxies with 880 accounts produce 22,000 (1 account per proxy) because the account ceiling binds,
+not the IP one. Add accounts or proxies and the next round spends them; no workflow edit.
+
+At 4 rounds a day each account gets 25 requests a round (`--per-account`). Going over these is how
+accounts get shadowbanned: 100 requests in one run is fine, 100 four times in a day is not.
 
 `node bot/health_report.js` shows what the runs learned — banned accounts, accounts that are only
 throttled until the UTC reset, dead proxies, GC-blocking proxies, and throttled IPs. Verdicts are
@@ -67,13 +74,15 @@ decided from evidence, not guesses: a timeout only counts against an account whe
 answered that same match, and an ambiguous lane gets one control request through the other road
 (direct → proxy, proxy → direct) to see who is at fault.
 
-Every run starts with a canary: one account, three matches, and if nothing answers it tries the
-other road before giving up. When the GC ignores MatchDetails for everyone — a service fault, not
-an account one — the run prints why and stops in seconds instead of spending the whole day's
-budget proving it. `--no-canary` skips the check.
+Every run starts with a canary over one account and three matches, trying the planned proxy, a
+proxy that has answered before, and direct. A road that answers condemns the road that did not, so
+a dead proxy is quarantined on the spot instead of burning five accounts on it; a second account
+on direct separates a throttled account from a dead service. When the GC ignores MatchDetails for
+everyone, the run prints why and stops in seconds instead of spending the whole day's budget
+proving it. `--no-canary` skips the check.
 
-`--accounts-per-ip` is a comfort setting, not a hard law: with 10 proxies, 4 accounts each covers
-40 of the pool, so raise it (or the proxy count) when the account pool is bigger than 4 × proxies.
+Proxies that answer nothing after a handful of requests, on a run where other lanes answered, are
+quarantined for six hours too, so a mostly dead list stops costing a fifth of each round.
 
 ## Local run
 

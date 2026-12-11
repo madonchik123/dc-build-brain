@@ -165,8 +165,8 @@ class Health {
     this.quarantineAccount(token, 'rate_limited', ms, evidence);
   }
 
-  blockProxy(proxy, evidence) {
-    this.quarantineProxy(proxy, 'gc_blocked', this.proxyBlockMs, evidence);
+  blockProxy(proxy, evidence, ms = this.proxyBlockMs) {
+    this.quarantineProxy(proxy, 'gc_blocked', ms, evidence);
   }
 
   killProxy(proxy, evidence) {

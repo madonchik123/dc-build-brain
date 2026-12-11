@@ -30,8 +30,8 @@ on:
   workflow_dispatch:
     inputs:
       count:
-        description: "matches to try"
-        default: "2500"
+        description: "match ids this round; 0 = size it from the account and proxy pools"
+        default: "0"
       hours:
         description: "how far back to sample, in hours (Act 2 began 2026-12-03)"
         default: "24"
@@ -94,6 +94,34 @@ jobs:
     if: ${{ !inputs.publish_only && needs.due.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # A step can only see secrets that are named here, so this list is the real
+      # ceiling on how much can be pushed: 10 x 44 KB of tokens (~880 accounts) and
+      # 12 x 44 KB of proxies (~13,000). Raise both numbers if either is ever hit.
+      # Defined once at the job level so every step that needs them sees the same set.
+      STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
+      STEAM_REFRESH_TOKENS_1: ${{ secrets.STEAM_REFRESH_TOKENS_1 }}
+      STEAM_REFRESH_TOKENS_2: ${{ secrets.STEAM_REFRESH_TOKENS_2 }}
+      STEAM_REFRESH_TOKENS_3: ${{ secrets.STEAM_REFRESH_TOKENS_3 }}
+      STEAM_REFRESH_TOKENS_4: ${{ secrets.STEAM_REFRESH_TOKENS_4 }}
+      STEAM_REFRESH_TOKENS_5: ${{ secrets.STEAM_REFRESH_TOKENS_5 }}
+      STEAM_REFRESH_TOKENS_6: ${{ secrets.STEAM_REFRESH_TOKENS_6 }}
+      STEAM_REFRESH_TOKENS_7: ${{ secrets.STEAM_REFRESH_TOKENS_7 }}
+      STEAM_REFRESH_TOKENS_8: ${{ secrets.STEAM_REFRESH_TOKENS_8 }}
+      STEAM_REFRESH_TOKENS_9: ${{ secrets.STEAM_REFRESH_TOKENS_9 }}
+      STEAM_REFRESH_TOKENS_10: ${{ secrets.STEAM_REFRESH_TOKENS_10 }}
+      STEAM_PROXIES_1: ${{ secrets.STEAM_PROXIES_1 }}
+      STEAM_PROXIES_2: ${{ secrets.STEAM_PROXIES_2 }}
+      STEAM_PROXIES_3: ${{ secrets.STEAM_PROXIES_3 }}
+      STEAM_PROXIES_4: ${{ secrets.STEAM_PROXIES_4 }}
+      STEAM_PROXIES_5: ${{ secrets.STEAM_PROXIES_5 }}
+      STEAM_PROXIES_6: ${{ secrets.STEAM_PROXIES_6 }}
+      STEAM_PROXIES_7: ${{ secrets.STEAM_PROXIES_7 }}
+      STEAM_PROXIES_8: ${{ secrets.STEAM_PROXIES_8 }}
+      STEAM_PROXIES_9: ${{ secrets.STEAM_PROXIES_9 }}
+      STEAM_PROXIES_10: ${{ secrets.STEAM_PROXIES_10 }}
+      STEAM_PROXIES_11: ${{ secrets.STEAM_PROXIES_11 }}
+      STEAM_PROXIES_12: ${{ secrets.STEAM_PROXIES_12 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -112,54 +140,40 @@ jobs:
           echo "budget ledger: $(cat budget.json)"
           echo "health ledger: $(cat health.json)"
 
+      - name: Size the round from the pools
+        if: ${{ !inputs.salts_asset }}
+        run: |
+          accounts=$(env | sed -n 's/^STEAM_REFRESH_TOKENS[^=]*=//p' | wc -w)
+          proxies=$(env | sed -n 's/^STEAM_PROXIES[^=]*=//p' | wc -w)
+          echo "accounts=$accounts proxies=$proxies"
+          # The table goes to stderr; the KEY=VALUE lines go to $GITHUB_ENV and size
+          # this round automatically. A manual `count` becomes the per-round cap.
+          node bot/capacity.js --accounts "$accounts" --proxies "$proxies" --runs 4 \
+            --health health.json \
+            --max-count "${{ github.event.inputs.count }}" --emit-env | tee -a "$GITHUB_ENV"
+
       - name: Pick matches
         if: ${{ !inputs.salts_asset }}
         run: |
+          count="${{ github.event.inputs.count }}"
+          if [ -z "$count" ] || [ "$count" = "0" ]; then count="$MATCH_COUNT"; fi
+          echo "sampling $count matches over ${{ github.event.inputs.hours || '24' }}h"
           python -I tools/collect_ids.py --out ids.txt \
-            --count "${{ github.event.inputs.count || '2500' }}" --hours "${{ github.event.inputs.hours || '24' }}" \
+            --count "$count" --hours "${{ github.event.inputs.hours || '24' }}" \
             --skip seen_ids.txt
 
       - name: Get replay salts
         if: ${{ !inputs.salts_asset }}
         working-directory: bot
-        env:
-          # A step can only see secrets that are named here, so this list is the real
-          # ceiling on how much can be pushed: 10 x 44 KB of tokens (~880 accounts) and
-          # 12 x 44 KB of proxies (~13,000). Raise both numbers if either is ever hit.
-          STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
-          STEAM_REFRESH_TOKENS_1: ${{ secrets.STEAM_REFRESH_TOKENS_1 }}
-          STEAM_REFRESH_TOKENS_2: ${{ secrets.STEAM_REFRESH_TOKENS_2 }}
-          STEAM_REFRESH_TOKENS_3: ${{ secrets.STEAM_REFRESH_TOKENS_3 }}
-          STEAM_REFRESH_TOKENS_4: ${{ secrets.STEAM_REFRESH_TOKENS_4 }}
-          STEAM_REFRESH_TOKENS_5: ${{ secrets.STEAM_REFRESH_TOKENS_5 }}
-          STEAM_REFRESH_TOKENS_6: ${{ secrets.STEAM_REFRESH_TOKENS_6 }}
-          STEAM_REFRESH_TOKENS_7: ${{ secrets.STEAM_REFRESH_TOKENS_7 }}
-          STEAM_REFRESH_TOKENS_8: ${{ secrets.STEAM_REFRESH_TOKENS_8 }}
-          STEAM_REFRESH_TOKENS_9: ${{ secrets.STEAM_REFRESH_TOKENS_9 }}
-          STEAM_REFRESH_TOKENS_10: ${{ secrets.STEAM_REFRESH_TOKENS_10 }}
-          STEAM_PROXIES_1: ${{ secrets.STEAM_PROXIES_1 }}
-          STEAM_PROXIES_2: ${{ secrets.STEAM_PROXIES_2 }}
-          STEAM_PROXIES_3: ${{ secrets.STEAM_PROXIES_3 }}
-          STEAM_PROXIES_4: ${{ secrets.STEAM_PROXIES_4 }}
-          STEAM_PROXIES_5: ${{ secrets.STEAM_PROXIES_5 }}
-          STEAM_PROXIES_6: ${{ secrets.STEAM_PROXIES_6 }}
-          STEAM_PROXIES_7: ${{ secrets.STEAM_PROXIES_7 }}
-          STEAM_PROXIES_8: ${{ secrets.STEAM_PROXIES_8 }}
-          STEAM_PROXIES_9: ${{ secrets.STEAM_PROXIES_9 }}
-          STEAM_PROXIES_10: ${{ secrets.STEAM_PROXIES_10 }}
-          STEAM_PROXIES_11: ${{ secrets.STEAM_PROXIES_11 }}
-          STEAM_PROXIES_12: ${{ secrets.STEAM_PROXIES_12 }}
+        # secrets: defined once in the job-level env
         run: |
           npm ci --omit=dev
-          # Capacity first: prints what the day allows and which limit binds.
-          accounts=$(env | sed -n 's/^STEAM_REFRESH_TOKENS[^=]*=//p' | wc -w)
-          proxies=$(env | sed -n 's/^STEAM_PROXIES[^=]*=//p' | wc -w)
-          node capacity.js --accounts "$accounts" --proxies "$proxies" --runs 4 \
-            --target "${{ github.event.inputs.count || '2500' }}"
+          # The pools were sized by the previous step; use its numbers so a bigger
+          # proxy or account pool is spent without editing the workflow.
           node salts.js ../ids.txt ../salts.jsonl \
             --state ../budget.json --health ../health.json --proxies \
-            --concurrency 20 --inflight 4 --per-account 25 \
-            --account-daily 100 --ip-daily 500 --accounts-per-ip 5 \
+            --concurrency 20 --inflight 4 --per-account "${PER_ACCOUNT}" \
+            --account-daily 100 --ip-daily 500 --accounts-per-ip "${ACCOUNTS_PER_IP}" \
             --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
             --minutes "${{ github.event.inputs.minutes || '90' }}" \
             --deferred-out ../deferred_ids.txt
@@ -168,33 +182,7 @@ jobs:
 
       - name: Replace unresolved matches with a fresh sample
         if: ${{ !inputs.salts_asset }}
-        env:
-          # A step can only see secrets that are named here, so this list is the real
-          # ceiling on how much can be pushed: 10 x 44 KB of tokens (~880 accounts) and
-          # 12 x 44 KB of proxies (~13,000). Raise both numbers if either is ever hit.
-          STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
-          STEAM_REFRESH_TOKENS_1: ${{ secrets.STEAM_REFRESH_TOKENS_1 }}
-          STEAM_REFRESH_TOKENS_2: ${{ secrets.STEAM_REFRESH_TOKENS_2 }}
-          STEAM_REFRESH_TOKENS_3: ${{ secrets.STEAM_REFRESH_TOKENS_3 }}
-          STEAM_REFRESH_TOKENS_4: ${{ secrets.STEAM_REFRESH_TOKENS_4 }}
-          STEAM_REFRESH_TOKENS_5: ${{ secrets.STEAM_REFRESH_TOKENS_5 }}
-          STEAM_REFRESH_TOKENS_6: ${{ secrets.STEAM_REFRESH_TOKENS_6 }}
-          STEAM_REFRESH_TOKENS_7: ${{ secrets.STEAM_REFRESH_TOKENS_7 }}
-          STEAM_REFRESH_TOKENS_8: ${{ secrets.STEAM_REFRESH_TOKENS_8 }}
-          STEAM_REFRESH_TOKENS_9: ${{ secrets.STEAM_REFRESH_TOKENS_9 }}
-          STEAM_REFRESH_TOKENS_10: ${{ secrets.STEAM_REFRESH_TOKENS_10 }}
-          STEAM_PROXIES_1: ${{ secrets.STEAM_PROXIES_1 }}
-          STEAM_PROXIES_2: ${{ secrets.STEAM_PROXIES_2 }}
-          STEAM_PROXIES_3: ${{ secrets.STEAM_PROXIES_3 }}
-          STEAM_PROXIES_4: ${{ secrets.STEAM_PROXIES_4 }}
-          STEAM_PROXIES_5: ${{ secrets.STEAM_PROXIES_5 }}
-          STEAM_PROXIES_6: ${{ secrets.STEAM_PROXIES_6 }}
-          STEAM_PROXIES_7: ${{ secrets.STEAM_PROXIES_7 }}
-          STEAM_PROXIES_8: ${{ secrets.STEAM_PROXIES_8 }}
-          STEAM_PROXIES_9: ${{ secrets.STEAM_PROXIES_9 }}
-          STEAM_PROXIES_10: ${{ secrets.STEAM_PROXIES_10 }}
-          STEAM_PROXIES_11: ${{ secrets.STEAM_PROXIES_11 }}
-          STEAM_PROXIES_12: ${{ secrets.STEAM_PROXIES_12 }}
+        # secrets: defined once in the job-level env
         run: |
           if [ ! -s deferred_ids.txt ]; then
             echo "No unresolved matches; no replacement batch needed."
@@ -217,8 +205,8 @@ jobs:
             # allowance, which is why they cannot push an account over its ceiling.
             node salts.js ../replacement_ids.txt ../salts.jsonl \
               --state ../budget.json --health ../health.json --proxies \
-              --concurrency 20 --inflight 4 --per-account 25 \
-              --account-daily 100 --ip-daily 500 --accounts-per-ip 5 \
+              --concurrency 20 --inflight 4 --per-account "${PER_ACCOUNT}" \
+              --account-daily 100 --ip-daily 500 --accounts-per-ip "${ACCOUNTS_PER_IP}" \
               --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
               --minutes 45 \
               --deferred-out ../replacement_deferred_ids.txt
