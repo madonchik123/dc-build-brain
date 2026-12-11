@@ -131,9 +131,15 @@ jobs:
 
       - name: Seen ids and the budget ledger
         if: ${{ !inputs.salts_asset }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --depth 1 origin dc-brain-data
           git show FETCH_HEAD:seen_ids.txt > seen_ids.txt || touch seen_ids.txt
+          # matches other collectors already took (claimed-<suffix>.txt in the rows release),
+          # so this run does not ask for them again before the next aggregate
+          gh release download dc-brain-rows --pattern 'claimed-*.txt' --dir claimed 2>/dev/null || true
+          cat claimed/claimed-*.txt >> seen_ids.txt 2>/dev/null || true
           # yesterday's counters are rolled over by budget.js, the lifetime totals are kept
           git show FETCH_HEAD:budget.json > budget.json 2>/dev/null || echo '{}' > budget.json
           git show FETCH_HEAD:health.json > health.json 2>/dev/null || echo '{}' > health.json
