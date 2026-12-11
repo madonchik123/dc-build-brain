@@ -26,6 +26,7 @@ RELIC_PREFIX = "item_dark_carnival_relic_"
 CHECKPOINTS = (4, 9)  # rounds that end stage 1 and 2 (their bosses)
 SMOOTH = 10  # pseudo-games pulling a win rate toward its bucket's average
 MAIN_SLOTS = range(6)
+BOOTS = re.compile(r"item_(dc_)?(boots|arcane_boots|phase_boots|tranquil_boots|force_boots|demolitionists_boots|boots_of_bearing|guardian_greaves|berserkers_sabatons|crusaders_sabatons|travel_boots(_2)?|power_treads(_\w+)?|treads_of_ermacor(_\w+)?)$")
 
 # The upgrade tree, rows in screen order, nodes left to right. Each node is (type id, total):
 # the node is taken when the player's value for that type is at least the total. The type ids
@@ -368,13 +369,23 @@ def finish_bucket(b, prior):
         rows = [{"item": k, **t.out(out["wr"], total)} for k, t in b["checkpoint"][r].items() if t.n >= 2]
         out["checkpoints"][str(r)] = {"players": total, "items": sorted(rows, key=lambda x: (-x["n"], x["item"]))[:40]}
 
-    # build path: up to 8 items at least a third of winners (and 2+) finish with, in pickup order
-    core = [
-        {"item": k, "share": round(len(v) / max(wins, 1), 3), "round": statistics.median(v)}
-        for k, v in b["first_round"].items()
-        if wins and len(v) >= 2 and len(v) / wins >= 0.3
-    ]
-    core = sorted(core, key=lambda x: (-x["share"], x["item"]))[:8]
+    # build path: the six items winners most often finish with (2+ and a tenth of them),
+    # one pair of boots at most, in pickup order
+    ranked = sorted(
+        ({"item": k, "share": round(len(v) / max(wins, 1), 3), "round": statistics.median(v)}
+         for k, v in b["first_round"].items()
+         if wins and len(v) >= 2 and len(v) / wins >= 0.1),
+        key=lambda x: (-x["share"], x["item"]),
+    )
+    core, boots = [], False
+    for x in ranked:
+        if BOOTS.match(x["item"]):
+            if boots:
+                continue
+            boots = True
+        core.append(x)
+        if len(core) == 6:
+            break
     out["build_path"] = sorted(core, key=lambda x: (x["round"], -x["share"], x["item"]))
 
     consensus = []
