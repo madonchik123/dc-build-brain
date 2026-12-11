@@ -12,6 +12,15 @@ import os
 import statistics
 import time
 
+try:  # 2-4x faster than the stdlib parser; optional so local runs need no install
+    import orjson
+
+    def loads(data):
+        return orjson.loads(data)
+except ImportError:  # pragma: no cover - the runner installs orjson, laptops may not
+    def loads(data):
+        return json.loads(data)
+
 AUGMENT_PREFIX = "item_dark_carnival_affix_"
 RELIC_PREFIX = "item_dark_carnival_relic_"
 CHECKPOINTS = (4, 9)  # rounds that end stage 1 and 2 (their bosses)
@@ -47,20 +56,90 @@ def upgrade_depths(upgrades):
     return depths
 
 
-def read_rows(folder):
-    # a match parsed twice (a local batch and the daily run) counts once
+def row_paths(folder):
+    return sorted(glob.glob(os.path.join(folder, "**", "*.jsonl*"), recursive=True))
+
+
+def tally_rows(paths, item_ids):
+    """Parse rows into buckets. Module level so a pool of processes can call it.
+
+    Each worker gets its own files. A match that appears in two files would be
+    counted twice, so the caller checks the id sets and recounts serially when
+    that ever happens (a hand-made local batch overlapping a daily round).
+    """
+    buckets = collections.defaultdict(new_bucket)  # (hero, difficulty)
+    overall = collections.defaultdict(Tally)  # difficulty -> matches
+    rounds = collections.defaultdict(list)
+    matches = 0
+    newest = 0
+    ids_seen = set()
     seen = set()
-    for path in sorted(glob.glob(os.path.join(folder, "**", "*.jsonl*"), recursive=True)):
+    for path in paths:
         opener = gzip.open if path.endswith(".gz") else open
-        with opener(path, "rt", encoding="utf-8") as f:
+        # bytes, not text: json/orjson decodes in C, and gzip skips the slow
+        # TextIOWrapper. This is the difference between 2 minutes and 40 seconds.
+        with opener(path, "rb") as f:
             for line in f:
-                if line.strip():
-                    row = json.loads(line)
-                    key = row.get("match_id")
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    yield row
+                if not line.strip():
+                    continue
+                m = loads(line)
+                key = m.get("match_id")
+                ids_seen.add(key)
+                if key in seen:  # a match parsed twice counts once
+                    continue
+                seen.add(key)
+                diff = m.get("difficulty")
+                if diff is None or not m.get("players"):
+                    continue
+                matches += 1
+                newest = max(newest, int(key))
+                win = 1 if m.get("winner") == 2 else 0
+                overall[diff].add(win)
+                rounds[diff].append(m.get("max_round") or 0)
+                team = [p["hero"] for p in m["players"]]
+                for p in m["players"]:
+                    add_player(buckets[(p["hero"], diff)], p, win, team, item_ids)
+    return dict(buckets), dict(overall), dict(rounds), matches, newest, ids_seen, len(seen)
+
+
+def balance(paths, n):
+    """Split files into n chunks with roughly equal bytes, biggest first."""
+    chunks = [[] for _ in range(n)]
+    weight = [0] * n
+    for path in sorted(paths, key=lambda p: (-os.path.getsize(p), p)):
+        i = weight.index(min(weight))
+        chunks[i].append(path)
+        weight[i] += os.path.getsize(path)
+    return [chunk for chunk in chunks if chunk]
+
+
+def merge_partials(parts):
+    buckets = collections.defaultdict(new_bucket)
+    overall = collections.defaultdict(Tally)
+    rounds = collections.defaultdict(list)
+    matches = 0
+    newest = 0
+    ids_seen = set()
+    for part_buckets, part_overall, part_rounds, part_matches, part_newest, part_ids, _rows in parts:
+        for key, b in part_buckets.items():
+            merge_bucket(buckets[key], b)
+        for diff, t in part_overall.items():
+            merge_tally(overall[diff], t)
+        for diff, values in part_rounds.items():
+            rounds[diff].extend(values)
+        matches += part_matches
+        newest = max(newest, part_newest)
+        ids_seen |= part_ids
+    # "all difficulties" is just every player added once, so sum the buckets
+    for (hero, diff), b in list(buckets.items()):
+        if diff != "all":
+            merge_bucket(buckets[(hero, "all")], b)
+    all_tally = overall.setdefault("all", Tally())
+    for diff, t in list(overall.items()):
+        if diff != "all":
+            merge_tally(all_tally, t)
+    rounds["all"] = [value for diff, values in rounds.items() if diff != "all" for value in values]
+    return buckets, overall, rounds, matches, newest, ids_seen
 
 
 def short(name, prefix):
@@ -91,6 +170,18 @@ class Tally:
         return d
 
 
+def dialog_table():
+    return collections.defaultdict(dialog_entry)
+
+
+def dialog_entry():
+    return {"offered": 0, "picked": Tally()}
+
+
+def offer_table():
+    return {"offered": 0, "bought": Tally()}
+
+
 def new_bucket():
     return {
         "games": Tally(),
@@ -103,10 +194,12 @@ def new_bucket():
         "augments": collections.defaultdict(Tally),
         "augment_hosts": collections.defaultdict(collections.Counter),
         "souvenirs": collections.defaultdict(Tally),
-        "dialogs": collections.defaultdict(lambda: collections.defaultdict(lambda: {"offered": 0, "picked": Tally()})),
-        "shop": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
-        "scrolls": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
-        "lto": collections.defaultdict(lambda: {"offered": 0, "bought": Tally()}),
+        # named factories, not lambdas: a bucket has to be picklable to be
+        # tallied in a worker process and sent back
+        "dialogs": collections.defaultdict(dialog_table),
+        "shop": collections.defaultdict(offer_table),
+        "scrolls": collections.defaultdict(offer_table),
+        "lto": collections.defaultdict(offer_table),
         "lives": Tally(),
         "teammates": collections.defaultdict(Tally),
         "upgrades": {row: [Tally() for _ in nodes] for row, nodes in UPGRADE_TREE.items()},
@@ -197,6 +290,55 @@ def add_player(b, p, win, team, ids):
                 b["upgrades"][row][i].add(win)
 
 
+def merge_tally(dst, src):
+    dst.n += src.n
+    dst.w += src.w
+    dst.extra.update(src.extra)
+
+
+def merge_tallies(dst, src):
+    for k, t in src.items():
+        merge_tally(dst[k], t)
+
+
+def merge_bucket(dst, src):
+    """Sum a per-difficulty bucket into the hero's "all difficulties" bucket.
+
+    Tallies are additive, so a player counted once per difficulty can be folded
+    into "all" afterwards instead of being walked twice through add_player.
+    """
+    merge_tally(dst["games"], src["games"])
+    merge_tally(dst["lives"], src["lives"])
+    merge_tally(dst["upgrades_n"], src["upgrades_n"])
+    merge_tallies(dst["items"], src["items"])
+    merge_tallies(dst["augments"], src["augments"])
+    merge_tallies(dst["souvenirs"], src["souvenirs"])
+    merge_tallies(dst["teammates"], src["teammates"])
+    for r in CHECKPOINTS:
+        dst["checkpoint_n"][r] += src["checkpoint_n"][r]
+        merge_tallies(dst["checkpoint"][r], src["checkpoint"][r])
+    for item, values in src["first_round"].items():
+        dst["first_round"][item].extend(values)
+    for i, counts in src["skills"].items():
+        dst["skills"][i].update(counts)
+    dst["skill_seqs"].update(src["skill_seqs"])
+    for name, hosts in src["augment_hosts"].items():
+        dst["augment_hosts"][name].update(hosts)
+    for npc, opts in src["dialogs"].items():
+        out = dst["dialogs"][npc]
+        for k, v in opts.items():
+            out[k]["offered"] += v["offered"]
+            merge_tally(out[k]["picked"], v["picked"])
+    for table in ("shop", "scrolls", "lto"):
+        for k, v in src[table].items():
+            out = dst[table][k]
+            out["offered"] += v["offered"]
+            merge_tally(out["bought"], v["bought"])
+    for row, tallies in src["upgrades"].items():
+        for i, t in enumerate(tallies):
+            merge_tally(dst["upgrades"][row][i], t)
+
+
 def finish_bucket(b, prior):
     g = b["games"]
     if g.n == 0:
@@ -215,7 +357,7 @@ def finish_bucket(b, prior):
 
     out["items"] = sorted(
         ({"item": k, **t.out(out["wr"], g.n)} for k, t in b["items"].items() if t.n >= 2),
-        key=lambda x: -x["n"],
+        key=lambda x: (-x["n"], x["item"]),
     )[:60]
 
     out["checkpoints"] = {}
@@ -224,7 +366,7 @@ def finish_bucket(b, prior):
         if not total:
             continue
         rows = [{"item": k, **t.out(out["wr"], total)} for k, t in b["checkpoint"][r].items() if t.n >= 2]
-        out["checkpoints"][str(r)] = {"players": total, "items": sorted(rows, key=lambda x: -x["n"])[:40]}
+        out["checkpoints"][str(r)] = {"players": total, "items": sorted(rows, key=lambda x: (-x["n"], x["item"]))[:40]}
 
     # build path: up to 8 items at least a third of winners (and 2+) finish with, in pickup order
     core = [
@@ -232,25 +374,35 @@ def finish_bucket(b, prior):
         for k, v in b["first_round"].items()
         if wins and len(v) >= 2 and len(v) / wins >= 0.3
     ]
-    core = sorted(core, key=lambda x: -x["share"])[:8]
-    out["build_path"] = sorted(core, key=lambda x: (x["round"], -x["share"]))
+    core = sorted(core, key=lambda x: (-x["share"], x["item"]))[:8]
+    out["build_path"] = sorted(core, key=lambda x: (x["round"], -x["share"], x["item"]))
 
     consensus = []
     for i in sorted(b["skills"]):
-        a, n = b["skills"][i].most_common(1)[0]
+        # most_common without a tie-break depends on insertion order, which a
+        # different worker split would change: name decides instead
+        a, n = min(b["skills"][i].items(), key=lambda kv: (-kv[1], kv[0]))
         consensus.append({"ability": a, "share": round(n / sum(b["skills"][i].values()), 2)})
     out["skill_order"] = consensus
-    out["skill_builds"] = [{"order": list(k), "n": n} for k, n in b["skill_seqs"].most_common(3)]
+    out["skill_builds"] = [
+        {"order": list(k), "n": n}
+        for k, n in sorted(b["skill_seqs"].items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    ]
 
     out["augments"] = sorted(
         (
-            {"augment": k, **t.out(out["wr"], g.n), "hosts": [h for h, _ in b["augment_hosts"][k].most_common(3)]}
+            {
+                "augment": k,
+                **t.out(out["wr"], g.n),
+                "hosts": [h for h, _ in sorted(b["augment_hosts"][k].items(), key=lambda kv: (-kv[1], kv[0]))[:3]],
+            }
             for k, t in b["augments"].items()
         ),
-        key=lambda x: -x["n"],
+        key=lambda x: (-x["n"], x["augment"]),
     )[:50]
     out["souvenirs"] = sorted(
-        ({"souvenir": k, **t.out(out["wr"], g.n)} for k, t in b["souvenirs"].items()), key=lambda x: -x["n"]
+        ({"souvenir": k, **t.out(out["wr"], g.n)} for k, t in b["souvenirs"].items()),
+        key=lambda x: (-x["n"], x["souvenir"]),
     )
 
     out["dialogs"] = {}
@@ -266,7 +418,7 @@ def finish_bucket(b, prior):
                 }
                 for k, v in opts.items()
             ),
-            key=lambda x: -x["offered"],
+            key=lambda x: (-x["offered"], x["option"]),
         )
 
     def offers(table, key, limit):
@@ -281,14 +433,15 @@ def finish_bucket(b, prior):
             for k, v in table.items()
             if v["offered"] >= 2
         )
-        return sorted(rows, key=lambda x: -(x["take_rate"] or 0))[:limit]
+        return sorted(rows, key=lambda x: (-(x["take_rate"] or 0), x[key]))[:limit]
 
     out["shop"] = offers(b["shop"], "item", 60)
     out["scrolls"] = offers(b["scrolls"], "augment", 60)
     out["lto"] = offers(b["lto"], "item", 40)
 
     out["teammates"] = sorted(
-        ({"hero": k, **t.out(out["wr"])} for k, t in b["teammates"].items() if t.n >= 2), key=lambda x: -x["wr"]
+        ({"hero": k, **t.out(out["wr"])} for k, t in b["teammates"].items() if t.n >= 2),
+        key=lambda x: (-x["wr"], x["hero"]),
     )
     return out
 
@@ -300,30 +453,31 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--game-dir", help="also write per-hero files for the in-game helper here")
     ap.add_argument("--names", help="names.json, so the game files carry display names")
+    ap.add_argument("--seen-out", help="append every match id read here, so nothing has to parse the rows again")
+    ap.add_argument("--workers", type=int, default=1, help="processes to tally the window in (default 1)")
     args = ap.parse_args()
     with open(args.ids, encoding="utf-8") as f:
         ids = json.load(f)
 
-    buckets = collections.defaultdict(new_bucket)  # (hero, difficulty or "all")
-    overall = collections.defaultdict(Tally)  # difficulty -> matches
-    rounds = collections.defaultdict(list)
-    matches = 0
-    newest = 0
-    for m in read_rows(args.rows):
-        diff = m.get("difficulty")
-        if diff is None or not m.get("players"):
-            continue
-        matches += 1
-        newest = max(newest, int(m["match_id"]))
-        win = 1 if m.get("winner") == 2 else 0
-        overall[diff].add(win)
-        overall["all"].add(win)
-        rounds[diff].append(m.get("max_round") or 0)
-        rounds["all"].append(m.get("max_round") or 0)
-        team = [p["hero"] for p in m["players"]]
-        for p in m["players"]:
-            for key in (diff, "all"):
-                add_player(buckets[(p["hero"], key)], p, win, team, ids)
+    paths = row_paths(args.rows)
+    workers = max(1, min(args.workers, len(paths) or 1))
+    if workers > 1:
+        import multiprocessing
+
+        ctx = multiprocessing.get_context("spawn" if os.name == "nt" else "fork")
+        with ctx.Pool(workers) as pool:
+            parts = pool.starmap(tally_rows, [(chunk, ids) for chunk in balance(paths, workers)])
+        # a match in two files would be counted twice by two workers. It only
+        # happens when a hand-made local batch overlaps a daily round; recount
+        # in one process when it does rather than risk double counting.
+        rows = sum(part[6] for part in parts)
+        unique = len(set().union(*(part[5] for part in parts)))
+        if rows != unique:
+            print(f"[aggregate] {rows - unique} match ids sit in two files; recounting in one process")
+            parts = [tally_rows(paths, ids)]
+    else:
+        parts = [tally_rows(paths, ids)]
+    buckets, overall, rounds, matches, newest, read_ids = merge_partials(parts)
 
     priors = {k: (t.w + 1) / (t.n + 2) for k, t in overall.items()}
     heroes = collections.defaultdict(dict)
@@ -349,7 +503,7 @@ def main():
             for h, d in heroes.items()
             if diff in d
         ]
-        tiers[diff] = sorted(rows, key=lambda x: -x["wr"])
+        tiers[diff] = sorted(rows, key=lambda x: (-x["wr"], x["hero"]))
 
     out = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -362,6 +516,9 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
+    if args.seen_out:
+        with open(args.seen_out, "a", encoding="utf-8") as f:
+            f.write("".join(f"{mid}\n" for mid in read_ids))
     print(f"{matches} matches, {len(heroes)} heroes -> {args.out}")
     if args.game_dir:
         names = {}

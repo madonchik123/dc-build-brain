@@ -363,20 +363,19 @@ jobs:
             if [ "$day" -ge "$cutoff" ]; then cp "$f" window/; fi
           done
           rm -rf site_data/game
-          python -I tools/aggregate.py --rows window --ids data/item_ids.json \
-            --out site_data/meta.json --game-dir site_data/game --names data/names.json
-          cp site/index.html data/names.json site_data/
-          touch site_data/.nojekyll
+          python -m pip install --quiet orjson || true
           # every id asked or parsed (local batches too), so the next run picks new matches
           if [ -f shards/all.jsonl ]; then
             python -I -c "import json; [print(json.loads(l)['match_id']) for l in open('shards/all.jsonl')]" >> site_data/seen_ids.txt
           fi
-          python -I -c "
-          import glob, gzip, json
-          for p in glob.glob('window/*.jsonl.gz'):
-              for l in gzip.open(p, 'rt'):
-                  if l.strip(): print(json.loads(l)['match_id'])" >> site_data/seen_ids.txt
-          sort -u site_data/seen_ids.txt -o site_data/seen_ids.txt
+          # Aggregate reads every row once and appends the ids it saw, so the
+          # window is not decompressed and parsed a second time just for ids.
+          python -I tools/aggregate.py --rows window --ids data/item_ids.json \
+            --out site_data/meta.json --game-dir site_data/game --names data/names.json \
+            --seen-out site_data/seen_ids.txt --workers 4
+          cp site/index.html data/names.json site_data/
+          touch site_data/.nojekyll
+          LC_ALL=C sort -u site_data/seen_ids.txt -o site_data/seen_ids.txt
           tail -n 300000 site_data/seen_ids.txt > seen && mv seen site_data/seen_ids.txt
           # the daily budget ledger and the account/proxy verdicts, so the next run
           # knows what was spent and what was proven dead
