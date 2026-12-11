@@ -143,8 +143,17 @@ jobs:
       - name: Size the round from the pools
         if: ${{ !inputs.salts_asset }}
         run: |
-          accounts=$(env | sed -n 's/^STEAM_REFRESH_TOKENS[^=]*=//p' | wc -w)
-          proxies=$(env | sed -n 's/^STEAM_PROXIES[^=]*=//p' | wc -w)
+          # the secrets are newline-separated chunks, so count every word in every
+          # chunk: `env | sed | wc -w` only sees the first line of each value
+          count_pool() {
+            local total=0 name
+            for name in $(compgen -e | grep -E "^$1(_[0-9]+)?$" || true); do
+              total=$((total + $(printf '%s' "${!name}" | wc -w)))
+            done
+            echo "$total"
+          }
+          accounts=$(count_pool STEAM_REFRESH_TOKENS)
+          proxies=$(count_pool STEAM_PROXIES)
           echo "accounts=$accounts proxies=$proxies"
           # The table goes to stderr; the KEY=VALUE lines go to $GITHUB_ENV and size
           # this round automatically. A manual `count` becomes the per-round cap.
