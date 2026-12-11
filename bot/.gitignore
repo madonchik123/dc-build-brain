@@ -1,6 +1,26 @@
+# Credentials and per-run state. The repo is public, so nothing here may ever be
+# committed: a refresh token is a full login, and accounts.txt holds passwords.
 .refresh_token
-node_modules/
 .refresh_tokens
 .tokens.json
-accounts*.txt
+accounts*
+*.bak
+.login_failures.json
+.login_*.json
+
+# Proxy lists: bought lists are paid inventory, and the verified subsets name them.
 .proxies
+.proxies_*
+.proxy_*.txt
+proxies*.txt
+
+# Daily ledgers. Hashes only, but there is no reason to publish the run history.
+.budget.json
+.health.json
+budget.json
+health.json
+
+# Test fixtures from the stress runs: ids, salts, throwaway state and harnesses.
+_token_audit.jsonl
+_*
+node_modules/

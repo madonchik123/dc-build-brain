@@ -18,16 +18,62 @@ which teammates pair well.
 5. `tools/aggregate.py` turns the rows into `meta.json`.
 6. `site/index.html` shows `meta.json` as a static page.
 
-`.github/workflows/dc-brain.yml` runs all of it daily on GitHub Actions. Raw rows go to the `dc-brain-rows`
+`.github/workflows/dc-brain.yml` runs all of it on GitHub Actions. Raw rows go to the `dc-brain-rows`
 release (30 days). The site files go to the `dc-brain-data` branch, which GitHub Pages can serve.
+
+## Schedule
+
+The workflow is triggered every 3 hours, but a round only runs once the published data is at least
+5 hours old (`version.txt` on `dc-brain-data` is the clock). That gives 4 rounds a day and, more
+usefully, turns a slot GitHub's scheduler skips into a 3-hour delay instead of a 12-hour hole.
+Manual dispatches always run. The site shows how old the data is and when the next round is due,
+and turns amber when a round is overdue.
 
 ## Setup
 
-- **Bot account:** use a spare Steam account with Dota 2 in its library, not your main one. Run
-  `node bot/login.js` once and enter the name, password and Steam Guard code yourself. It saves
-  `bot/.refresh_token`, which lasts about 200 days. Add it to the repo:
-  `gh secret set STEAM_REFRESH_TOKENS < bot/.refresh_token`
+- **Bot accounts:** use spare Steam accounts with Dota 2 in their library, not your main one. Run
+  `node bot/login_many.js bot/accounts.txt` once; it logs each account in, grants the free Dota 2
+  license if needed, and writes refresh tokens to `bot/.refresh_tokens` (they last about 200 days).
+  Check which tokens still work with `node bot/audit_tokens.js`.
+- **Secrets:** GitHub caps one secret at 48 KB, so both lists are packed into as few numbered
+  secrets as the cap allows. From the repo root:
+  `pwsh tools/set_steam_secrets.ps1 -Proxies bot/proxies_checked.txt`. It sets
+  `STEAM_REFRESH_TOKENS_1..N` and `STEAM_PROXIES_1..N`, and `salts.js` reads and merges them
+  (plus the old unsuffixed names if they are still there).
+- **Proxies:** the GC rides the Steam CM connection, so the proxy's IP becomes the account's IP.
+  A proxy that lets the login through and then blocks MatchDetails is worse than no proxy.
+  Test any list first with `node bot/proxy_check.js my_list.txt`; it keeps only proxies that
+  actually return a salt. Free public lists are not usable here (about 4 in 2,300 work, and they
+  die within hours).
 - **Pages:** Settings > Pages > Deploy from branch `dc-brain-data`, folder `/`.
+
+## Rate limits
+
+Both counters live in a ledger on the `dc-brain-data` branch and are enforced, not estimated:
+
+| limit | value | enforced by |
+|---|---|---|
+| requests per account per UTC day | 100 | `--account-daily` |
+| requests per IP per UTC day | 500 | `--ip-daily` |
+| accounts behind one IP per day | 4 | `--accounts-per-ip` |
+
+`node bot/capacity.js --accounts N --proxies P` prints what the day holds and which limit binds.
+The schedule is 4 runs a day, so each account gets `--per-account 25` per run. Going over these
+is how accounts get shadowbanned: 100 requests in one run is fine, 100 four times in a day is not.
+
+`node bot/health_report.js` shows what the runs learned — banned accounts, accounts that are only
+throttled until the UTC reset, dead proxies, GC-blocking proxies, and throttled IPs. Verdicts are
+decided from evidence, not guesses: a timeout only counts against an account when another account
+answered that same match, and an ambiguous lane gets one control request through the other road
+(direct → proxy, proxy → direct) to see who is at fault.
+
+Every run starts with a canary: one account, three matches, and if nothing answers it tries the
+other road before giving up. When the GC ignores MatchDetails for everyone — a service fault, not
+an account one — the run prints why and stops in seconds instead of spending the whole day's
+budget proving it. `--no-canary` skips the check.
+
+`--accounts-per-ip` is a comfort setting, not a hard law: with 10 proxies, 4 accounts each covers
+40 of the pool, so raise it (or the proxy count) when the account pool is bigger than 4 × proxies.
 
 ## Local run
 

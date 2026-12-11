@@ -180,7 +180,24 @@
     border-radius: 99px;
     background: var(--surface);
     border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
+  /* green while the data is fresh, amber once a scheduled run should have landed */
+  .meta-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok, #3fb950);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok, #3fb950) 18%, transparent);
+    flex: 0 0 auto;
+  }
+  .meta-pill[data-state="stale"]::before { background: #d29922; box-shadow: 0 0 0 3px rgba(210,153,34,.18); }
+  .meta-pill[data-state="offline"]::before { background: #8b949e; box-shadow: none; }
+  .meta-pill .sep { color: var(--border); }
+  .meta-pill b { font-weight: 600; color: var(--text-2); }
 
   /* ── App Shell ────────────────────────────────────────── */
   .shell {
@@ -1473,6 +1490,53 @@ function applyHash() {
 }
 window.addEventListener('hashchange', applyHash);
 
+// ── Freshness clock ──────────────────────────────────────────────────────────
+// Rounds are scheduled at :07 every 6 hours, Europe/Moscow. Publish is the last job,
+// so fresh data lands a few minutes after the slot. Show the age of the data and when
+// the next round is due; if a round is well overdue the dot turns amber, because
+// GitHub's scheduler does occasionally skip or delay a slot.
+const MSK = 3 * 60 * 60 * 1000;
+let metaStamp = 0;
+
+function nextRunAt(nowMs) {
+  const shifted = new Date(nowMs + MSK);
+  const dayStart = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
+  let best = Infinity;
+  for (let day = 0; day < 2; day++) {
+    for (const h of [0, 6, 12, 18]) {
+      const at = dayStart + day * 864e5 + h * 36e5 + 7 * 60e3;
+      if (at > nowMs + MSK && at < best) best = at;
+    }
+  }
+  return best === Infinity ? nowMs : best - MSK;
+}
+
+function spanText(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m) return `${m}m`;
+  return `${s}s`;
+}
+
+function paintClock() {
+  const pill = document.getElementById('meta');
+  if (!pill || !META) return;
+  const now = Date.now();
+  const age = metaStamp ? now - metaStamp : null;
+  const untilNext = nextRunAt(now) - now;
+  const parts = [`<b>${(META.matches || 0).toLocaleString()}</b> replays`];
+  if (age != null) parts.push(`updated ${spanText(age)} ago`);
+  parts.push(untilNext < -45 * 60e3 ? 'next run overdue' : `next in ${spanText(untilNext)}`);
+  pill.innerHTML = parts.join('<span class="sep"> · </span>');
+  pill.dataset.state = age != null && age > 7 * 36e5 ? 'stale' : 'ok';
+  pill.title = metaStamp ? `Last publish: ${new Date(metaStamp).toLocaleString()}` : '';
+}
+setInterval(paintClock, 30000);
+
 // ── Bootstrap ────────────────────────────────────────────────────────────────
 Promise.all([
   fetch('meta.json').then((r) => {
@@ -1483,12 +1547,13 @@ Promise.all([
 ]).then(([meta, names]) => {
   META = meta;
   NAMES = names || {};
-  const when = new Date(META.generated);
-  const whenStr = isNaN(when) ? '' : ` · updated ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
-  document.getElementById('meta').textContent = `${(META.matches || 0).toLocaleString()} replays${whenStr}`;
+  metaStamp = Date.parse(META.generated) || 0;
+  paintClock();
   applyHash();
 }).catch((err) => {
-  document.getElementById('meta').textContent = 'Offline';
+  const pill = document.getElementById('meta');
+  pill.dataset.state = 'offline';
+  pill.textContent = 'Offline';
   document.getElementById('view').innerHTML = `<div class="empty"><strong>Could not load analytics data</strong>${esc(err.message)}</div>`;
 });
 </script>

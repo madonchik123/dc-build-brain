@@ -3,8 +3,9 @@
     python -I tools/local_batch.py [--count 2500] [--hours 24] [--workers 8] [--resume]
 
 --resume picks a stopped batch up at the replay downloads: the salts it already has and the
-rows already parsed are kept. Uses bot/.refresh_tokens and bot/.proxies. The rows go to the dc-brain-rows release as
-rows-<date>-local.jsonl.gz and the batch is noted in BATCHES.md.
+rows already parsed are kept. Uses bot/.refresh_tokens and bot/.proxies, and shares the daily
+budget/health ledgers (bot/.budget.json, bot/.health.json) with the CI runs. The rows go to the
+dc-brain-rows release as rows-<date>-local.jsonl.gz and the batch is noted in BATCHES.md.
 """
 import argparse
 import datetime
@@ -57,7 +58,14 @@ def main():
 
         run([sys.executable, "-I", "tools/collect_ids.py", "--out", ids, "--count", str(args.count),
              "--hours", str(args.hours), "--skip", seen])
-        run(["node", "salts.js", ids, salts, "--rate", "1", "--per-account", "50", "--per-proxy", "250"],
+        # Same daily budget and health ledger as CI, so a local batch cannot push an
+        # account past its per-day ceiling or re-use a proxy that was proven dead.
+        run(["node", "salts.js", ids, salts,
+             "--state", ".budget.json", "--health", ".health.json",
+             "--concurrency", "20", "--inflight", "4", "--per-account", "25",
+             "--account-daily", "100", "--ip-daily", "500", "--accounts-per-ip", "4",
+             "--account-rate", "5", "--login-rate", "2",
+             "--timeout", "8", "--silent-after", "5"],
             cwd=os.path.join(ROOT, "bot"))
         with open(salts, encoding="utf-8") as src, open(with_salt, "w", encoding="utf-8") as dst:
             dst.writelines(line for line in src if line.strip() and json.loads(line).get("salt"))

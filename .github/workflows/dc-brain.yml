@@ -1,9 +1,19 @@
 # every 6 hours: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
 # rebuild the site and the in-game data
-#   budget    2500 matches a run; an account gives at most 50 a run (200 a day), a proxy 250 a run
-#             (1000 a day), so 50 accounts on 10 proxies cover up to 10000 a day
-#   secrets   STEAM_REFRESH_TOKENS: one bot refresh token per line
-#             STEAM_PROXIES: one "host:port:user:pass" per line; account i uses proxy i % count
+#   budget    hard daily ceilings, tracked in a ledger that lives on dc-brain-data:
+#               ~100 MatchDetails requests per account per UTC day
+#               ~500 MatchDetails requests per egress IP per UTC day
+#               at most 4 accounts behind one IP
+#             With 95 good accounts and ~2000 rotating proxies the day holds ~9500 requests
+#             (about 8600 matches), spread over 4 runs at 25 requests per account. Direct
+#             only, a single runner IP caps the whole day at 500 requests, so the proxy pool
+#             is what unlocks the account pool. Over-budget requests are refused, not retried.
+#   salts     ask the GC directly. A shared/datacenter proxy that lets the login through and
+#             then goes silent on MatchDetails is pruned by bot/proxy_check.js before it is
+#             added here; a dead account is retired after a few silent replies.
+#   secrets   STEAM_REFRESH_TOKENS_1..N and STEAM_PROXIES_1..N, one entry per line. GitHub caps
+#             a secret at 48 KB, so tools/set_steam_secrets.ps1 splits both lists across
+#             numbered secrets; salts.js reads and merges them.
 #   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
 #   site      branch "dc-brain-data": index.html, meta.json, names.json, game/ (served by Pages
 #             and read by the game script through jsDelivr)
@@ -11,7 +21,11 @@ name: DC Build Brain
 
 on:
   schedule:
-    - cron: "7 */6 * * *"
+    # Fires every 3 hours, but the "due" job below only lets a round through once the
+    # published data is old enough. GitHub's scheduler does skip and delay slots, so a
+    # 6-hourly cron loses a whole round when that happens; ticking twice as often and
+    # checking the age turns a skipped slot into a 3-hour delay instead of a 12-hour gap.
+    - cron: "7 */3 * * *"
       timezone: "Europe/Moscow"
   workflow_dispatch:
     inputs:
@@ -23,7 +37,7 @@ on:
         default: "24"
       minutes:
         description: "time budget for asking salts, in minutes"
-        default: "240"
+        default: "90"
       since:
         description: "start the stats over from this day (YYYYMMDD), e.g. after a patch; kept until changed"
         default: ""
@@ -43,10 +57,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  salts:
-    if: ${{ !inputs.publish_only }}
+  due:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "manual run: skipping the freshness check"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ts=$(gh api "repos/${{ github.repository }}/contents/version.txt?ref=dc-brain-data" \
+                 -H "Accept: application/vnd.github.raw" 2>/dev/null | tr -d '\r\n' || true)
+          if [ -z "$ts" ] || ! date -u -d "$ts" +%s >/dev/null 2>&1; then
+            echo "no usable version.txt; running anyway"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          age=$(( $(date -u +%s) - $(date -u -d "$ts" +%s) ))
+          echo "last publish: $ts (${age}s ago)"
+          # a round lands every 6 h; anything at or past 5 h means a slot was missed
+          if [ "$age" -ge 18000 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "data is fresh, skipping this tick"
+          fi
+
+  salts:
+    needs: due
+    if: ${{ !inputs.publish_only && needs.due.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
@@ -54,10 +101,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Seen ids
+      - name: Seen ids and the budget ledger
         if: ${{ !inputs.salts_asset }}
         run: |
-          git fetch --depth 1 origin dc-brain-data && git show FETCH_HEAD:seen_ids.txt > seen_ids.txt || touch seen_ids.txt
+          git fetch --depth 1 origin dc-brain-data
+          git show FETCH_HEAD:seen_ids.txt > seen_ids.txt || touch seen_ids.txt
+          # yesterday's counters are rolled over by budget.js, the lifetime totals are kept
+          git show FETCH_HEAD:budget.json > budget.json 2>/dev/null || echo '{}' > budget.json
+          git show FETCH_HEAD:health.json > health.json 2>/dev/null || echo '{}' > health.json
+          echo "budget ledger: $(cat budget.json)"
+          echo "health ledger: $(cat health.json)"
 
       - name: Pick matches
         if: ${{ !inputs.salts_asset }}
@@ -70,19 +123,78 @@ jobs:
         if: ${{ !inputs.salts_asset }}
         working-directory: bot
         env:
+          # A step can only see secrets that are named here, so this list is the real
+          # ceiling on how much can be pushed: 10 x 44 KB of tokens (~880 accounts) and
+          # 12 x 44 KB of proxies (~13,000). Raise both numbers if either is ever hit.
           STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
-          STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
+          STEAM_REFRESH_TOKENS_1: ${{ secrets.STEAM_REFRESH_TOKENS_1 }}
+          STEAM_REFRESH_TOKENS_2: ${{ secrets.STEAM_REFRESH_TOKENS_2 }}
+          STEAM_REFRESH_TOKENS_3: ${{ secrets.STEAM_REFRESH_TOKENS_3 }}
+          STEAM_REFRESH_TOKENS_4: ${{ secrets.STEAM_REFRESH_TOKENS_4 }}
+          STEAM_REFRESH_TOKENS_5: ${{ secrets.STEAM_REFRESH_TOKENS_5 }}
+          STEAM_REFRESH_TOKENS_6: ${{ secrets.STEAM_REFRESH_TOKENS_6 }}
+          STEAM_REFRESH_TOKENS_7: ${{ secrets.STEAM_REFRESH_TOKENS_7 }}
+          STEAM_REFRESH_TOKENS_8: ${{ secrets.STEAM_REFRESH_TOKENS_8 }}
+          STEAM_REFRESH_TOKENS_9: ${{ secrets.STEAM_REFRESH_TOKENS_9 }}
+          STEAM_REFRESH_TOKENS_10: ${{ secrets.STEAM_REFRESH_TOKENS_10 }}
+          STEAM_PROXIES_1: ${{ secrets.STEAM_PROXIES_1 }}
+          STEAM_PROXIES_2: ${{ secrets.STEAM_PROXIES_2 }}
+          STEAM_PROXIES_3: ${{ secrets.STEAM_PROXIES_3 }}
+          STEAM_PROXIES_4: ${{ secrets.STEAM_PROXIES_4 }}
+          STEAM_PROXIES_5: ${{ secrets.STEAM_PROXIES_5 }}
+          STEAM_PROXIES_6: ${{ secrets.STEAM_PROXIES_6 }}
+          STEAM_PROXIES_7: ${{ secrets.STEAM_PROXIES_7 }}
+          STEAM_PROXIES_8: ${{ secrets.STEAM_PROXIES_8 }}
+          STEAM_PROXIES_9: ${{ secrets.STEAM_PROXIES_9 }}
+          STEAM_PROXIES_10: ${{ secrets.STEAM_PROXIES_10 }}
+          STEAM_PROXIES_11: ${{ secrets.STEAM_PROXIES_11 }}
+          STEAM_PROXIES_12: ${{ secrets.STEAM_PROXIES_12 }}
         run: |
           npm ci --omit=dev
-          node salts.js ../ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 300 \
-            --minutes "${{ github.event.inputs.minutes || '240' }}" \
+          # Capacity first: prints what the day allows and which limit binds.
+          accounts=$(env | sed -n 's/^STEAM_REFRESH_TOKENS[^=]*=//p' | wc -w)
+          proxies=$(env | sed -n 's/^STEAM_PROXIES[^=]*=//p' | wc -w)
+          node capacity.js --accounts "$accounts" --proxies "$proxies" --runs 4 \
+            --target "${{ github.event.inputs.count || '2500' }}"
+          node salts.js ../ids.txt ../salts.jsonl \
+            --state ../budget.json --health ../health.json --proxies \
+            --concurrency 20 --inflight 4 --per-account 25 \
+            --account-daily 100 --ip-daily 500 --accounts-per-ip 4 \
+            --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
+            --minutes "${{ github.event.inputs.minutes || '90' }}" \
             --deferred-out ../deferred_ids.txt
+          # Verdicts only, hashes only: what to skip next run and why.
+          node health_report.js --health ../health.json
 
       - name: Replace unresolved matches with a fresh sample
         if: ${{ !inputs.salts_asset }}
         env:
+          # A step can only see secrets that are named here, so this list is the real
+          # ceiling on how much can be pushed: 10 x 44 KB of tokens (~880 accounts) and
+          # 12 x 44 KB of proxies (~13,000). Raise both numbers if either is ever hit.
           STEAM_REFRESH_TOKENS: ${{ secrets.STEAM_REFRESH_TOKENS }}
-          STEAM_PROXIES: ${{ secrets.STEAM_PROXIES }}
+          STEAM_REFRESH_TOKENS_1: ${{ secrets.STEAM_REFRESH_TOKENS_1 }}
+          STEAM_REFRESH_TOKENS_2: ${{ secrets.STEAM_REFRESH_TOKENS_2 }}
+          STEAM_REFRESH_TOKENS_3: ${{ secrets.STEAM_REFRESH_TOKENS_3 }}
+          STEAM_REFRESH_TOKENS_4: ${{ secrets.STEAM_REFRESH_TOKENS_4 }}
+          STEAM_REFRESH_TOKENS_5: ${{ secrets.STEAM_REFRESH_TOKENS_5 }}
+          STEAM_REFRESH_TOKENS_6: ${{ secrets.STEAM_REFRESH_TOKENS_6 }}
+          STEAM_REFRESH_TOKENS_7: ${{ secrets.STEAM_REFRESH_TOKENS_7 }}
+          STEAM_REFRESH_TOKENS_8: ${{ secrets.STEAM_REFRESH_TOKENS_8 }}
+          STEAM_REFRESH_TOKENS_9: ${{ secrets.STEAM_REFRESH_TOKENS_9 }}
+          STEAM_REFRESH_TOKENS_10: ${{ secrets.STEAM_REFRESH_TOKENS_10 }}
+          STEAM_PROXIES_1: ${{ secrets.STEAM_PROXIES_1 }}
+          STEAM_PROXIES_2: ${{ secrets.STEAM_PROXIES_2 }}
+          STEAM_PROXIES_3: ${{ secrets.STEAM_PROXIES_3 }}
+          STEAM_PROXIES_4: ${{ secrets.STEAM_PROXIES_4 }}
+          STEAM_PROXIES_5: ${{ secrets.STEAM_PROXIES_5 }}
+          STEAM_PROXIES_6: ${{ secrets.STEAM_PROXIES_6 }}
+          STEAM_PROXIES_7: ${{ secrets.STEAM_PROXIES_7 }}
+          STEAM_PROXIES_8: ${{ secrets.STEAM_PROXIES_8 }}
+          STEAM_PROXIES_9: ${{ secrets.STEAM_PROXIES_9 }}
+          STEAM_PROXIES_10: ${{ secrets.STEAM_PROXIES_10 }}
+          STEAM_PROXIES_11: ${{ secrets.STEAM_PROXIES_11 }}
+          STEAM_PROXIES_12: ${{ secrets.STEAM_PROXIES_12 }}
         run: |
           if [ ! -s deferred_ids.txt ]; then
             echo "No unresolved matches; no replacement batch needed."
@@ -101,8 +213,14 @@ jobs:
 
           if [ "$replacement_count" -gt 0 ]; then
             cd bot
-            node salts.js ../replacement_ids.txt ../salts.jsonl --rate 1 --per-account 50 --per-proxy 300 \
-              --minutes 60 \
+            # Same ledger as the first pass: replacements come out of the same daily
+            # allowance, which is why they cannot push an account over its ceiling.
+            node salts.js ../replacement_ids.txt ../salts.jsonl \
+              --state ../budget.json --health ../health.json --proxies \
+              --concurrency 20 --inflight 4 --per-account 25 \
+              --account-daily 100 --ip-daily 500 --accounts-per-ip 4 \
+              --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
+              --minutes 45 \
               --deferred-out ../replacement_deferred_ids.txt
           fi
 
@@ -129,6 +247,16 @@ jobs:
           name: salts
           path: shards/
           retention-days: 3
+
+      - uses: actions/upload-artifact@v5
+        if: ${{ !inputs.salts_asset }}
+        with:
+          name: budget
+          path: |
+            budget.json
+            health.json
+          if-no-files-found: ignore
+          retention-days: 1
 
   replays:
     needs: salts
@@ -176,8 +304,9 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [salts, replays]
-    if: ${{ !cancelled() }}
+    needs: [due, salts, replays]
+    # a real round, or a publish-only dispatch; a skipped tick stops here
+    if: ${{ !cancelled() && (inputs.publish_only || needs.due.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -208,6 +337,13 @@ jobs:
         with:
           name: salts
           path: shards
+
+      - uses: actions/download-artifact@v5
+        if: ${{ !inputs.publish_only }}
+        with:
+          name: budget
+          path: .
+          if-no-files-found: ignore
 
       - name: Store the rows
         env:
@@ -254,6 +390,10 @@ jobs:
                   if l.strip(): print(json.loads(l)['match_id'])" >> site_data/seen_ids.txt
           sort -u site_data/seen_ids.txt -o site_data/seen_ids.txt
           tail -n 300000 site_data/seen_ids.txt > seen && mv seen site_data/seen_ids.txt
+          # the daily budget ledger and the account/proxy verdicts, so the next run
+          # knows what was spent and what was proven dead
+          if [ -f budget.json ]; then cp budget.json site_data/budget.json; fi
+          if [ -f health.json ]; then cp health.json site_data/health.json; fi
           date -u +%Y-%m-%dT%H:%M:%SZ > site_data/version.txt
 
       - name: Publish

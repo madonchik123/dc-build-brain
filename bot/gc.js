@@ -23,8 +23,11 @@ const DetailsRequest = root.lookupType('CMsgGCMatchDetailsRequest');
 const DetailsResponse = root.lookupType('CMsgGCMatchDetailsResponse');
 
 class DotaGC {
-  constructor(proxy, label = 'gc') {
+  // options: { verbose: false } silences the per-message chatter, which is only
+  // useful when a tool wants the summary and not every frame.
+  constructor(proxy, label = 'gc', options = {}) {
     this.label = label;
+    this.verbose = options.verbose !== false;
     this.user = new SteamUser(
       proxy
         ? { autoRelogin: true, httpProxy: proxy }
@@ -66,7 +69,7 @@ class DotaGC {
         this.ready = true;
         if (this.helloTimer) clearInterval(this.helloTimer);
         this.helloTimer = null;
-        console.log(`[${this.label}] ClientWelcome received`);
+        if (this.verbose) console.log(`[${this.label}] ClientWelcome received`);
         finish();
       };
 
@@ -76,7 +79,7 @@ class DotaGC {
 
       this.user.once('loggedOn', () => {
         if (this.closed) return finish(new Error('GC client closed during login'));
-        console.log(`[${this.label}] logged on; starting Dota GC handshake`);
+        if (this.verbose) console.log(`[${this.label}] logged on; starting Dota GC handshake`);
         this.user.gamesPlayed([DOTA]);
 
         const hello = Hello.encode({ engine: 1, client_session_need: 104 }).finish();
@@ -128,9 +131,11 @@ class DotaGC {
     }
 
     const id = msg.match?.match_id != null ? String(msg.match.match_id) : null;
-    console.log(
-      `[${this.label}] MatchDetailsResponse result=${msg.result ?? 'missing'} match=${id ?? 'none'} salt=${Boolean(msg.match?.replay_salt)}`,
-    );
+    if (this.verbose) {
+      console.log(
+        `[${this.label}] MatchDetailsResponse result=${msg.result ?? 'missing'} match=${id ?? 'none'} salt=${Boolean(msg.match?.replay_salt)}`,
+      );
+    }
 
     // Only resolve the request whose exact match_id came back.
     // Never assign an ID-less or late response to another request.

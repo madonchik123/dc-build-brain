@@ -3,3 +3,11 @@ site/names.json
 site/game/
 local_batch/
 __pycache__/
+
+# daily ledgers and anything that may carry a credential
+budget.json
+health.json
+*.bak
+accounts*.txt
+session-*.md
+
