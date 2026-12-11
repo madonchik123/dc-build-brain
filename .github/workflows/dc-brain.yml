@@ -1,4 +1,4 @@
-# every 6 hours: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
+﻿# every 6 hours: pick Dark Carnival runs, get replay salts from the GC, parse replays on 8 runners,
 # rebuild the site and the in-game data
 #   budget    hard daily ceilings, tracked in a ledger that lives on dc-brain-data:
 #               ~100 MatchDetails requests per account per UTC day
@@ -159,7 +159,7 @@ jobs:
           node salts.js ../ids.txt ../salts.jsonl \
             --state ../budget.json --health ../health.json --proxies \
             --concurrency 20 --inflight 4 --per-account 25 \
-            --account-daily 100 --ip-daily 500 --accounts-per-ip 4 \
+            --account-daily 100 --ip-daily 500 --accounts-per-ip 5 \
             --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
             --minutes "${{ github.event.inputs.minutes || '90' }}" \
             --deferred-out ../deferred_ids.txt
@@ -218,7 +218,7 @@ jobs:
             node salts.js ../replacement_ids.txt ../salts.jsonl \
               --state ../budget.json --health ../health.json --proxies \
               --concurrency 20 --inflight 4 --per-account 25 \
-              --account-daily 100 --ip-daily 500 --accounts-per-ip 4 \
+              --account-daily 100 --ip-daily 500 --accounts-per-ip 5 \
               --account-rate 5 --login-rate 2 --timeout 8 --silent-after 5 \
               --minutes 45 \
               --deferred-out ../replacement_deferred_ids.txt

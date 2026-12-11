@@ -484,6 +484,16 @@ function proxyUrl(line) {
 
   async function runAccount(entry) {
     const { token, proxy, allowance, accountKey } = entry;
+    // The canary runs after planning, so it can condemn a lane that is already in
+    // the plan. Do not spend requests on it.
+    if (!health.accountUsable(token)) {
+      console.log(`[${accountKey}] quarantined before it ran, skipping`);
+      return;
+    }
+    if (proxy && !health.proxyUsable(proxy)) {
+      console.log(`[${accountKey}] its proxy was quarantined before it ran, skipping`);
+      return;
+    }
     await paceLogin();
     const gc = new DotaGC(proxy, accountKey);
     const state = { used: 0, quiet: 0, stop: false, got: 0, silentIds: [] };
@@ -564,6 +574,7 @@ function proxyUrl(line) {
   let canaryFailed = false;
   if (plan.length && !flag('--no-canary')) {
     const first = plan[0];
+    const backup = plan.find((e) => e.token !== first.token);
     const picked = [];
     for (let k = 0; k < 3; k++) {
       const id = takeNext(first.accountKey);
@@ -572,38 +583,77 @@ function proxyUrl(line) {
       picked.push(id);
     }
 
-    const tryLane = async (gateway) => {
-      let answered = 0;
-      for (const id of picked) {
-        const r = await probeSalt(first.token, gateway, id, `canary-${gateway ? 'proxy' : 'direct'}`);
-        if (r.ok) answered++;
-      }
-      return answered;
+    // One lane is not evidence. Ask the same three matches over a few roads:
+    // the planned proxy, a proxy that has answered before, and direct -- all with
+    // the same account, so a road that answers condemns the road that did not.
+    // If every one of those is silent, a second account on direct separates a bad
+    // account from a dead service.
+    const lanes = [];
+    const seen = new Set();
+    const addLane = (proxy, entry, tag) => {
+      const key = `${proxy || 'direct'}|${digest(entry.token)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      lanes.push({ proxy, entry, tag });
     };
-
-    let answered = picked.length ? await tryLane(first.proxy) : 0;
-    let otherRoad = 'none';
-    if (!answered && picked.length) {
-      // Trust silence only when the other road is silent too. A dead proxy is not a
-      // dead service.
-      const alt = first.proxy
-        ? null
-        : proxies.find((p) => health.proxyUsable(p) && budget.ipLeft(p) > 0);
-      if (alt !== undefined) {
-        otherRoad = alt ? 'proxy' : 'direct';
-        answered = await tryLane(alt);
+    addLane(first.proxy, first, first.proxy ? 'planned proxy' : 'direct');
+    for (const p of proxies) {
+      const rec = health.proxyRecord(p);
+      if (p !== first.proxy && rec.status === 'ok') {
+        addLane(p, first, 'a proxy that has answered');
+        break;
       }
     }
+    addLane(null, first, 'direct');
+    if (backup) addLane(null, backup, `direct as ${backup.accountKey}`);
 
-    if (answered) {
-      console.log(`[salts] canary: ${answered}/${picked.length} answered, going ahead`);
+    const used = [];
+    let winner = null;
+    for (const lane of lanes) {
+      let answered = 0;
+      let reached = 0;
+      for (const id of picked) {
+        if (lane.entry !== first) tried.add(`${lane.entry.accountKey}:${id}`);
+        const r = await probeSalt(lane.entry.token, lane.proxy, id, `canary-${lane.tag.replace(/\s+/g, '-')}`);
+        if (r.msg) {
+          finish(id, r.msg);
+          reached++;
+        }
+        if (r.ok) answered++;
+      }
+      if (answered || reached) {
+        winner = { ...lane, answered, reached };
+        break;
+      }
+      used.push(lane);
+    }
+
+    if (winner) {
+      if (winner.entry === first) {
+        // The account answered somewhere, so every silent road was the road's fault.
+        for (const lane of used) {
+          if (lane.proxy) {
+            health.blockProxy(lane.proxy, `canary: silent on ${picked.length} matches that ${winner.tag} answered`);
+            console.log(`[salts] canary: ${lane.tag} answered nothing, quarantined for ${Math.round(health.proxyBlockMs / 36e5)}h`);
+          } else {
+            health.quarantineIp('direct', health.ipThrottleMs, `canary: silent on matches that ${winner.tag} answered`);
+            console.log('[salts] canary: the direct address answered nothing, quarantined');
+          }
+        }
+        console.log(`[salts] canary: ${winner.answered}/${picked.length} answered via ${winner.tag}, going ahead`);
+      } else {
+        // The service is fine; the first account is not. Retire it for the day.
+        health.limitAccount(first.token, `canary: ${winner.tag} answered the same matches`);
+        console.log(`[salts] canary: ${first.accountKey} answered nothing, ${winner.entry.accountKey} did; ` +
+          'the first account is throttled until the UTC reset');
+      }
     } else if (picked.length >= 2) {
       canaryFailed = true;
       console.log('');
       console.log('  ----------------------------------------------------------------');
-      console.log(`  GC answered none of ${picked.length} MatchDetails requests on this lane`);
-      if (otherRoad !== 'none') console.log(`  and none through the ${otherRoad} either.`);
-      console.log('  Nothing wrong with the account: handshake and ClientWelcome are fine,');
+      console.log(`  GC answered none of ${picked.length} MatchDetails requests on any road:`);
+      console.log(`  ${[...new Set(lanes.map((l) => l.tag))].join(', ')}.`);
+      console.log('  Nothing wrong with the accounts: handshake and ClientWelcome are fine,');
       console.log('  the salt request itself is being ignored. Stopping before the budget is');
       console.log('  spent. No account or proxy was blamed. Re-run when the GC answers again,');
       console.log('  or pass --no-canary to probe by hand.');
