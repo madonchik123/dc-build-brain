@@ -21,11 +21,9 @@ name: DC Build Brain
 
 on:
   schedule:
-    # Fires every 3 hours, but the "due" job below only lets a round through once the
-    # published data is old enough. GitHub's scheduler does skip and delay slots, so a
-    # 6-hourly cron loses a whole round when that happens; ticking twice as often and
-    # checking the age turns a skipped slot into a 3-hour delay instead of a 12-hour gap.
-    - cron: "7 */3 * * *"
+    # Four collection rounds per day. Each scheduled tick should collect; don't gate it
+    # on the data branch timestamp, which can be refreshed by another publisher.
+    - cron: "7 */6 * * *"
       timezone: "Europe/Moscow"
   workflow_dispatch:
     inputs:
@@ -57,41 +55,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  due:
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "manual run: skipping the freshness check"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ts=$(gh api "repos/${{ github.repository }}/contents/version.txt?ref=dc-brain-data" \
-                 -H "Accept: application/vnd.github.raw" 2>/dev/null | tr -d '\r\n' || true)
-          if [ -z "$ts" ] || ! date -u -d "$ts" +%s >/dev/null 2>&1; then
-            echo "no usable version.txt; running anyway"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          age=$(( $(date -u +%s) - $(date -u -d "$ts" +%s) ))
-          echo "last publish: $ts (${age}s ago)"
-          # a round lands every 6 h; anything at or past 5 h means a slot was missed
-          if [ "$age" -ge 18000 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "data is fresh, skipping this tick"
-          fi
-
   salts:
-    needs: due
-    if: ${{ !inputs.publish_only && needs.due.outputs.run == 'true' }}
+    if: ${{ !inputs.publish_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -307,9 +272,9 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [due, salts, replays]
-    # a real round, or a publish-only dispatch; a skipped tick stops here
-    if: ${{ !cancelled() && (inputs.publish_only || needs.due.outputs.run == 'true') }}
+    needs: [salts, replays]
+    # a real round, or a publish-only dispatch
+    if: ${{ !cancelled() && (inputs.publish_only || needs.salts.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
