@@ -14,7 +14,7 @@
 #   secrets   STEAM_REFRESH_TOKENS_1..N and STEAM_PROXIES_1..N, one entry per line. GitHub caps
 #             a secret at 48 KB, so tools/set_steam_secrets.ps1 splits both lists across
 #             numbered secrets; salts.js reads and merges them.
-#   raw rows  release "dc-brain-rows", one rows-<date>-<shard>.jsonl.gz per shard (kept 30 days)
+#   raw rows  release "dc-brain-rows", rows-<date>-*.jsonl.gz (kept forever, compacted to one file/day)
 #   site      branch "dc-brain-data": index.html, meta.json, names.json, game/ (served by Pages
 #             and read by the game script through jsDelivr)
 name: DC Build Brain
@@ -319,28 +319,104 @@ jobs:
         run: |
           gh release view dc-brain-rows >/dev/null 2>&1 || \
             gh release create dc-brain-rows --title "DC Build Brain rows" --notes "Parsed Dark Carnival replays." --prerelease
-          ls new_rows/*.jsonl.gz >/dev/null 2>&1 && gh release upload dc-brain-rows new_rows/*.jsonl.gz --clobber
-          cutoff=$(date -u -d '30 days ago' +%Y%m%d)
-          gh release view dc-brain-rows --json assets --jq '.assets[].name' | while read -r name; do
-            day=$(echo "$name" | sed -n 's/^rows-\([0-9]\{8\}\)-.*/\1/p')
-            if [ -n "$day" ] && [ "$day" -lt "$cutoff" ]; then gh release delete-asset dc-brain-rows "$name" -y; fi
-          done
+          # Combine this run's shard files into one asset (1 file per run instead of 8).
+          if ls new_rows/*.jsonl.gz >/dev/null 2>&1; then
+            combined="rows-$(date -u +%Y%m%d-%H%M)-gh.jsonl.gz"
+            gzip -dc new_rows/*.jsonl.gz | awk 'NF' | gzip -9 > "$combined"
+            gh release upload dc-brain-rows "$combined" --clobber
+          fi
+          # Compact completed past days (day < today UTC) into one rows-YYYYMMDD-compact.jsonl.gz
+          # per day instead of deleting old data, so we stay well below GitHub's 1000-asset cap.
+          python -I - <<'PY'
+          import datetime, gzip, json, os, re, subprocess, tempfile
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          TAG = "dc-brain-rows"
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+
+          def get_assets():
+              out = subprocess.check_output(
+                  ["gh", "release", "view", TAG, "--repo", REPO, "--json", "assets"],
+                  text=True,
+              )
+              return json.loads(out)["assets"]
+
+          assets = get_assets()
+          by_day = {}
+          for a in assets:
+              m = re.match(r"^rows-(\d{8})-.*\.jsonl\.gz$", a["name"])
+              if m and m.group(1) < today:
+                  by_day.setdefault(m.group(1), []).append(a)
+
+          for day, day_assets in sorted(by_day.items()):
+              compact_name = f"rows-{day}-compact.jsonl.gz"
+              if len(day_assets) == 1 and day_assets[0]["name"] == compact_name:
+                  continue
+              if len(day_assets) < 2:
+                  continue
+              print(f"Compacting {day}: {len(day_assets)} assets -> {compact_name}", flush=True)
+              with tempfile.TemporaryDirectory() as td:
+                  paths = []
+                  for a in sorted(day_assets, key=lambda x: x["name"]):
+                      dest = os.path.join(td, a["name"])
+                      subprocess.check_call(
+                          ["gh", "release", "download", TAG, "--repo", REPO, "--pattern", a["name"], "--output", dest]
+                      )
+                      paths.append(dest)
+                  compact_path = os.path.join(td, compact_name)
+                  seen = set()
+                  with gzip.open(compact_path, "wb", compresslevel=6) as out:
+                      for p in paths:
+                          with gzip.open(p, "rb") as inp:
+                              for line in inp:
+                                  if not line.strip():
+                                      continue
+                                  obj = json.loads(line)
+                                  mid = obj.get("match_id")
+                                  if mid in seen:
+                                      continue
+                                  seen.add(mid)
+                                  out.write(line if line.endswith(b"\n") else line + b"\n")
+                  # Verify integrity and size before uploading/deleting.
+                  check_lines = sum(1 for l in gzip.open(compact_path, "rb") if l.strip())
+                  compact_size = os.path.getsize(compact_path)
+                  if check_lines != len(seen) or compact_size == 0:
+                      raise RuntimeError(f"verification failed for {compact_name}")
+                  if compact_size > 1_900_000_000:
+                      print(f"Skipping {day}: compacted size {compact_size} > 1.9 GB", flush=True)
+                      continue
+                  subprocess.check_call(
+                      ["gh", "release", "upload", TAG, compact_path, "--repo", REPO, "--clobber"]
+                  )
+                  uploaded = [a for a in get_assets() if a["name"] == compact_name]
+                  if not uploaded or uploaded[0]["size"] != compact_size:
+                      raise RuntimeError(f"upload size verification failed for {compact_name}")
+                  for a in day_assets:
+                      if a["name"] != compact_name:
+                          subprocess.check_call(
+                              ["gh", "release", "delete-asset", TAG, a["name"], "--repo", REPO, "-y"]
+                          )
+                  print(f"Compacted {day}: {len(seen)} unique matches, {compact_size/1024/1024:.1f} MB", flush=True)
+          PY
 
       - name: Aggregate
         env:
           GH_TOKEN: ${{ github.token }}
-          WINDOW_DAYS: 14
         run: |
           mkdir -p window
           gh release download dc-brain-rows --pattern 'rows-*.jsonl.gz' --dir all_rows --clobber
-          cutoff=$(date -u -d "$WINDOW_DAYS days ago" +%Y%m%d)
-          # a restart date set by hand stays in the data branch until it's changed
+          # keep every historical day by default; only filter if since.txt is explicitly set
+          cutoff=""
           if [ -n "${{ github.event.inputs.since }}" ]; then echo "${{ github.event.inputs.since }}" > site_data/since.txt; fi
-          if [ -f site_data/since.txt ] && [ "$(cat site_data/since.txt)" -gt "$cutoff" ]; then cutoff=$(cat site_data/since.txt); fi
-          echo "rows from $cutoff"
+          if [ -f site_data/since.txt ]; then cutoff=$(tr -d '[:space:]' < site_data/since.txt); fi
+          if [ -n "$cutoff" ]; then
+            echo "rows from $cutoff"
+          else
+            echo "rows from all time"
+          fi
           for f in all_rows/rows-*.jsonl.gz; do
             day=$(basename "$f" | sed -n 's/^rows-\([0-9]\{8\}\)-.*/\1/p')
-            if [ "$day" -ge "$cutoff" ]; then cp "$f" window/; fi
+            if [ -z "$cutoff" ] || { [ -n "$day" ] && [ "$day" -ge "$cutoff" ]; }; then cp "$f" window/; fi
           done
           rm -rf site_data/game
           python -m pip install --quiet orjson || true
@@ -356,7 +432,6 @@ jobs:
           cp site/index.html data/names.json site_data/
           touch site_data/.nojekyll
           LC_ALL=C sort -u site_data/seen_ids.txt -o site_data/seen_ids.txt
-          tail -n 300000 site_data/seen_ids.txt > seen && mv seen site_data/seen_ids.txt
           # the daily budget ledger and the account/proxy verdicts, so the next run
           # knows what was spent and what was proven dead
           if [ -f budget.json ]; then cp budget.json site_data/budget.json; fi

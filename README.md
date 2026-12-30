@@ -19,7 +19,7 @@ which teammates pair well.
 6. `site/index.html` shows `meta.json` as a static page.
 
 `.github/workflows/dc-brain.yml` runs all of it on GitHub Actions. Raw rows go to the `dc-brain-rows`
-release (30 days). The site files go to the `dc-brain-data` branch, which GitHub Pages can serve.
+release (kept permanently and compacted to one file per day). The site files go to the `dc-brain-data` branch, which GitHub Pages can serve.
 
 ## Schedule
 
